@@ -1,5 +1,95 @@
 /* Transactions-specific styles only - everything reusable moved to global.css */
 
+.transaction-balance-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 20px;
+  align-items: start;
+}
+
+.transaction-balance-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.transaction-balance-account,
+.transaction-balance-total {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.transaction-balance-account {
+  cursor: pointer;
+}
+
+.transaction-balance-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 4px;
+  color: #666;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.transaction-balance-avatar {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+}
+
+.transaction-balance-amount,
+.transaction-balance-total-amount {
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.transaction-balance-amount {
+  font-size: 1.4rem;
+}
+
+.transaction-balance-total {
+  align-items: flex-end;
+  padding-left: 20px;
+  border-left: 1px solid var(--ion-color-step-200, #ddd);
+  text-align: right;
+}
+
+.transaction-balance-total-label {
+  margin-bottom: 4px;
+  color: #666;
+  font-size: 0.9rem;
+  font-weight: bold;
+}
+
+.transaction-balance-total-amount {
+  font-size: 1.6rem;
+}
+
+@media (max-width: 600px) {
+  .transaction-balance-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .transaction-balance-total {
+    grid-row: 1;
+    align-items: flex-start;
+    padding: 0 0 12px;
+    border-left: 0;
+    border-bottom: 1px solid var(--ion-color-step-200, #ddd);
+    text-align: left;
+  }
+}
+
 ion-accordion-group {
   overflow: visible !important;
 }

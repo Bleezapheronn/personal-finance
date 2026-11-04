@@ -116,6 +116,7 @@ import {
   buildTransactionDateDisplays,
   buildTransactionFilterIndex,
 } from "../utils/transactionDerivedData";
+import { TransactionBalanceSummary } from "../components/TransactionBalanceSummary";
 import "./Transactions.css";
 
 const TRANSACTION_BATCH_DAYS = 30;
@@ -1830,95 +1831,13 @@ const Transactions: React.FC = () => {
         {!loading && transactions && transactions.length > 0 && (
           <IonCard style={{ margin: 0, marginBottom: "16px" }}>
             <IonCardContent>
-              <IonGrid>
-                <IonRow>
-                  {accountTotals.map((account) => (
-                    <IonCol
-                      key={account.accountId}
-                      size="2"
-                      onClick={() => setSelectedAccountId(account.accountId)}
-                      style={{
-                        cursor: "pointer",
-                        opacity:
-                          selectedAccountId === account.accountId ? 1 : 0.6,
-                      }}
-                    >
-                      <div style={{ textAlign: "center" }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "left",
-                            gap: "4px",
-                            marginBottom: "4px",
-                          }}
-                        >
-                          {account.imageUrl && (
-                            <IonAvatar
-                              style={{ width: "20px", height: "20px" }}
-                            >
-                              <IonImg src={account.imageUrl} alt="Account" />
-                            </IonAvatar>
-                          )}
-                          <div style={{ fontSize: "0.9rem", color: "#666" }}>
-                            {account.accountName}
-                          </div>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: "1.4rem",
-                            fontWeight: "bold",
-                            marginLeft: "2px",
-                            textAlign: "left",
-                            color: account.total < 0 ? "#eb445c" : "#009688",
-                          }}
-                        >
-                          {account.total.toLocaleString(undefined, {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </div>
-                      </div>
-                    </IonCol>
-                  ))}
-                  <IonCol
-                    size="4"
-                    onClick={() =>
-                      selectedAccountId && setSelectedAccountId(undefined)
-                    }
-                    style={{
-                      cursor: selectedAccountId ? "pointer" : "default",
-                    }}
-                  >
-                    <div style={{ textAlign: "right" }}>
-                      <div
-                        style={{
-                          fontSize: "0.9rem",
-                          color: "#666",
-                          marginBottom: "4px",
-                          fontWeight: "bold",
-                        }}
-                      >
-                        {hasActiveFilters()
-                          ? "Net Total (Filtered)"
-                          : "Net Total"}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: "1.6rem",
-                          fontWeight: "bold",
-                          textAlign: "right",
-                          color: overallTotal < 0 ? "#eb445c" : "#009688",
-                        }}
-                      >
-                        {overallTotal.toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </div>
-                    </div>
-                  </IonCol>
-                </IonRow>
-              </IonGrid>
+              <TransactionBalanceSummary
+                accounts={accountTotals}
+                overallTotal={overallTotal}
+                selectedAccountId={selectedAccountId}
+                hasActiveFilters={hasActiveFilters()}
+                onSelectAccount={setSelectedAccountId}
+              />
             </IonCardContent>
           </IonCard>
         )}
