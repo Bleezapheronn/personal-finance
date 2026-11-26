@@ -22,7 +22,25 @@ export const normalizeToLocalDay = (value) => {
 export const localDayKey = (value) => {
   const date = normalizeToLocalDay(value);
   const pad = (part) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
+export const parseLocalCalendarDay = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error("date_invalid");
+  }
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  if (year === 0 || localDayKey(date) !== value) throw new Error("date_invalid");
+  return date;
+};
+
+export const snapshotFreezeDay = ({ occurrenceDate, dueDate }) => {
+  const scheduledDay = normalizeToLocalDay(occurrenceDate);
+  const dueDay = normalizeToLocalDay(dueDate);
+  return scheduledDay < dueDay ? scheduledDay : dueDay;
 };
 
 export const addLocalCalendarYear = (value) => {
@@ -258,17 +276,18 @@ export const calculateMissingBudgetSnapshotPlan = ({
       const occurrenceRows = occurrenceGroups.get(key) ?? [];
       const dueRows = dueDateGroups.get(key) ?? [];
       if (occurrenceRows.length > 1 || dueRows.length > 1) continue;
-      if (occurrenceRows.length === 1) {
-        const row = occurrenceRows[0];
-        if (localDayKey(row.dueDate) !== day) {
+      const row = occurrenceRows[0] ?? dueRows[0];
+      if (row) {
+        const datesAgree = localDayKey(row.dueDate) === localDayKey(row.occurrenceDate);
+        const twoSnapshotsReserveDay = occurrenceRows.length && dueRows.length &&
+          occurrenceRows[0] !== dueRows[0];
+        // A corrected historical snapshot still covers its scheduled cycle.
+        if (twoSnapshotsReserveDay || (!datesAgree &&
+            normalizeToLocalDay(row.occurrenceDate) >= normalizedAsOfDate)) {
           conflicts.set(`identity:${key}`, "snapshot_identity_disagreement");
         } else {
           skippedExistingCount += 1;
         }
-        continue;
-      }
-      if (dueRows.length === 1) {
-        conflicts.set(`identity:${key}`, "snapshot_identity_disagreement");
         continue;
       }
       candidates.push({

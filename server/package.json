@@ -33,6 +33,7 @@
     "test:budget-snapshot-occurrence": "tsx src/testBudgetSnapshotOccurrence.ts",
     "test:budget-occurrence-batch": "tsx src/testBudgetOccurrenceBatch.ts",
     "test:budget-occurrence-model": "tsx src/testBudgetOccurrenceModel.ts",
+    "test:budget-occurrence-correction": "tsx src/testBudgetOccurrenceCorrection.ts",
     "test:budget-delete": "tsx src/testBudgetDelete.ts",
     "test:recipient-lifecycle": "tsx src/testRecipientLifecycle.ts",
     "test:recipient-name-normalization": "tsx src/testRecipientNameNormalization.ts",

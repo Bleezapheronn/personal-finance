@@ -4,6 +4,7 @@ import {
   calculateBudgetOccurrenceSchedule,
   localDayKey,
   normalizeToLocalDay,
+  snapshotFreezeDay,
   type BudgetGenerationDefinition,
 } from "../../shared/budgetSnapshotGeneration.js";
 
@@ -58,6 +59,12 @@ export const resolvedPercentageTarget = (
 export const occurrenceFrozen = (dueDate: string | Date, asOf = new Date()): boolean =>
   normalizeToLocalDay(dueDate).getTime() < normalizeToLocalDay(asOf).getTime();
 
+export const snapshotFrozen = (snapshot: Row, asOf = new Date()): boolean =>
+  occurrenceFrozen(snapshotFreezeDay({
+    occurrenceDate: String(snapshot.occurrenceDate),
+    dueDate: String(snapshot.dueDate),
+  }), asOf);
+
 export const storedBudgetDefinition = (row: Row): BudgetGenerationDefinition => ({
   id: Number(row.id),
   description: String(row.description),
@@ -80,11 +87,6 @@ export const storedBudgetDefinition = (row: Row): BudgetGenerationDefinition => 
 
 const projectionStartsOn = (row: Row): Date =>
   normalizeToLocalDay(String(row.projectionStartsOn ?? row.dueDate));
-
-const snapshotForDate = (db: Database.Database, budgetId: number, dueDate: Date): Row | undefined =>
-  db.prepare(`SELECT * FROM budgetSnapshots WHERE budgetId = @budgetId
-    AND date(dueDate) = date(@dueDate) ORDER BY id ASC LIMIT 1`)
-    .get({ budgetId, dueDate: dueDate.toISOString() }) as Row | undefined;
 
 const insertSnapshot = (
   db: Database.Database,
@@ -144,8 +146,9 @@ export const finalizeFrozenPercentageTargets = (
     WHERE id = @id AND resolvedTarget IS NULL`);
   let changed = 0;
   for (const row of rows) {
-    if (!occurrenceFrozen(String(row.dueDate), asOf)) continue;
-    changed += update.run({ id: row.id, resolvedTarget: resolvedPercentageTarget(db, row, normalizeToLocalDay(String(row.dueDate))), updatedAt: new Date().toISOString() }).changes;
+    if (!snapshotFrozen(row, asOf)) continue;
+    const scheduledDay = normalizeToLocalDay(String(row.occurrenceDate));
+    changed += update.run({ id: row.id, resolvedTarget: resolvedPercentageTarget(db, { ...row, dueDate: scheduledDay }, scheduledDay), updatedAt: new Date().toISOString() }).changes;
   }
   return changed;
 };
@@ -165,10 +168,15 @@ export const catchUpHistoricalOccurrences = (
   const start = projectionStartsOn(row);
   const schedule = calculateBudgetOccurrenceSchedule(definition, yesterday)
     .filter((item) => item.occurrenceDate >= start);
+  const snapshots = db.prepare("SELECT occurrenceDate, dueDate FROM budgetSnapshots WHERE budgetId = ?")
+    .all(budgetId) as Array<{ occurrenceDate: string; dueDate: string }>;
+  const coveredDays = new Set(snapshots.flatMap((snapshot) => [
+    localDayKey(snapshot.occurrenceDate), localDayKey(snapshot.dueDate),
+  ]));
   const timestamp = new Date().toISOString();
   let inserted = 0;
   for (const occurrence of schedule) {
-    if (!snapshotForDate(db, budgetId, occurrence.occurrenceDate)) {
+    if (!coveredDays.has(localDayKey(occurrence.occurrenceDate))) {
       insertSnapshot(db, definition, occurrence.occurrenceDate, occurrence.cycleIndex, timestamp);
       inserted += 1;
     }
@@ -189,7 +197,7 @@ export const syncMutableOccurrenceValues = (
   const snapshots = db.prepare("SELECT * FROM budgetSnapshots WHERE budgetId = ? ORDER BY id").all(budgetId) as Row[];
   let changed = 0;
   for (const snapshot of snapshots) {
-    if (occurrenceFrozen(String(snapshot.dueDate), asOf)) continue;
+    if (snapshotFrozen(snapshot, asOf)) continue;
     const moveOneTimeOccurrence = budget.frequency === "once";
     changed += db.prepare(`UPDATE budgetSnapshots SET
       description=@description, categoryId=@categoryId, accountId=@accountId,

@@ -607,9 +607,6 @@ const BudgetHistory: React.FC = () => {
   const [snapshotToEdit, setSnapshotToEdit] = useState<BudgetSnapshot | null>(
     null,
   );
-  const [budgetDueDateForEdit, setBudgetDueDateForEdit] = useState<
-    Date | undefined
-  >(undefined);
 
   const [successMsg, setSuccessMsg] = useState("");
   const [showSuccessToast, setShowSuccessToast] = useState(false);
@@ -2928,11 +2925,7 @@ const BudgetHistory: React.FC = () => {
                                         (s) => s.id === occ.budgetSnapshotId,
                                       );
                                       if (snap) {
-                                        const liveBudget = budgets.find(
-                                          (b) => b.id === occ.budgetId,
-                                        );
                                         setSnapshotToEdit(snap);
-                                        setBudgetDueDateForEdit(liveBudget?.dueDate);
                                         setShowEditSnapshotModal(true);
                                       }
                                     }}
@@ -3003,17 +2996,16 @@ const BudgetHistory: React.FC = () => {
           occurrenceWritesActive) && (
           <EditSnapshotModal
             snapshot={snapshotToEdit}
-            budgetDueDate={budgetDueDateForEdit}
+            definition={budgets.find((budget) => budget.id === snapshotToEdit?.budgetId)}
+            allowDateCorrection
             isOpen={showEditSnapshotModal}
             onDismiss={() => {
               setShowEditSnapshotModal(false);
               setSnapshotToEdit(null);
-              setBudgetDueDateForEdit(undefined);
             }}
             onSaved={() => {
               setShowEditSnapshotModal(false);
               setSnapshotToEdit(null);
-              setBudgetDueDateForEdit(undefined);
               loadData();
             }}
             onSaveInSqlite={
@@ -3023,11 +3015,16 @@ const BudgetHistory: React.FC = () => {
                       throw new Error("Budget occurrence changes are currently unavailable.");
                     }
                     const dryRun = await dryRunBudgetSnapshotOccurrence("correct", input);
+                    const dates = dryRun.definitionDateChange;
+                    if (dates && !window.confirm(
+                      `Update the one-time budget definition from ${dates.from} to ${dates.to} as part of this occurrence correction?`,
+                    )) return false;
                     await writeBudgetSnapshotOccurrence(
                       "correct",
                       input,
                       dryRun.planFingerprint!,
                     );
+                    return true;
                   }
                 : undefined
             }

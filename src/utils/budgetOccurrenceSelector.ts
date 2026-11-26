@@ -2,6 +2,7 @@ import { Budget, BudgetSnapshot } from "../db";
 import {
   calculateBudgetOccurrenceSchedule,
   normalizeToLocalDay,
+  snapshotFreezeDay,
 } from "../../server/shared/budgetSnapshotGeneration.js";
 
 export type BudgetOccurrenceSource = "snapshot" | "projected";
@@ -10,7 +11,7 @@ export interface BudgetOccurrenceSelection {
   source: BudgetOccurrenceSource;
   budgetSnapshotId?: number;
   budgetId: number;
-  budget: Budget & { resolvedTarget?: number | null };
+  budget: Budget & { resolvedTarget?: number | null; occurrenceDate?: Date };
   dueDate: Date;
   isActive: boolean;
   occurrenceStateSupported: boolean;
@@ -38,7 +39,7 @@ const snapshotBudget = (
   budget: Budget,
   snapshot: BudgetSnapshot,
   dueDate: Date,
-): Budget & { resolvedTarget?: number | null } => ({
+): BudgetOccurrenceSelection["budget"] => ({
   ...budget,
   description: snapshot.description,
   categoryId: snapshot.categoryId,
@@ -54,6 +55,7 @@ const snapshotBudget = (
   goalDirection: snapshot.goalDirection,
   remainingCyclesTotal: snapshot.remainingCyclesTotal,
   resolvedTarget: snapshot.resolvedTarget,
+  occurrenceDate: snapshot.occurrenceDate,
   dueDate,
   updatedAt: snapshot.sourceBudgetUpdatedAt,
 });
@@ -77,12 +79,15 @@ export const selectBudgetOccurrences = ({
       .map((budget) => [budget.id, budget]),
   );
   const selectedSnapshots = new Map<string, BudgetSnapshot>();
+  const coveredDays = new Set<string>();
 
   snapshots.forEach((snapshot) => {
-    const dueDate = day(snapshot.dueDate);
-    if (dueDate > horizon || (historicalOnly && dueDate >= horizon)) return;
     if (!budgetById.has(snapshot.budgetId)) return;
-    const key = occurrenceKey(snapshot.budgetId, dueDate);
+    const key = occurrenceKey(snapshot.budgetId, snapshot.dueDate);
+    coveredDays.add(key);
+    coveredDays.add(occurrenceKey(snapshot.budgetId, snapshot.occurrenceDate));
+    // Keep corrections to past cycles editable in History, even on a future due date.
+    if (historicalOnly ? snapshotFreezeDay(snapshot) >= horizon : day(snapshot.dueDate) > horizon) return;
     const existing = selectedSnapshots.get(key);
     if (
       !existing ||
@@ -123,7 +128,7 @@ export const selectBudgetOccurrences = ({
       if (dueDate < projectionStart || (historicalOnly && dueDate >= horizon)) {
         return;
       }
-      if (selectedSnapshots.has(occurrenceKey(budget.id!, dueDate))) return;
+      if (coveredDays.has(occurrenceKey(budget.id!, dueDate))) return;
       if (goalOnly && !budget.isGoal) return;
       selections.push({
         source: "projected",

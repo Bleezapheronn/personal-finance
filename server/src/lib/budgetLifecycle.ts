@@ -10,7 +10,7 @@ import {
 import {
   catchUpHistoricalOccurrences,
   finalizeFrozenPercentageTargets,
-  occurrenceFrozen,
+  snapshotFrozen,
   syncMutableOccurrenceValues,
 } from "./budgetOccurrenceModel.js";
 import {
@@ -320,16 +320,18 @@ const buildPlan = (db: Database.Database, input: NormalizedLifecycleInput): Life
   if (input.action === "update" && currentBudget && input.definition.frequency === "once") {
     const targetDay = localDayKey(input.definition.dueDate);
     const mutableSnapshots = targetSnapshots.filter(
-      (snapshot) => !occurrenceFrozen(String(snapshot.dueDate), input.asOf),
+      (snapshot) => !snapshotFrozen(snapshot, input.asOf),
     );
     if (mutableSnapshots.length === 1) {
       const collision = targetSnapshots.some(
         (snapshot) => Number(snapshot.id) !== Number(mutableSnapshots[0].id) &&
-          localDayKey(String(snapshot.dueDate)) === targetDay,
+          (localDayKey(String(snapshot.dueDate)) === targetDay ||
+            localDayKey(String(snapshot.occurrenceDate)) === targetDay),
       );
       if (collision) conflicts.add("one_time_occurrence_target_date_ambiguous");
     } else if (mutableSnapshots.length > 1) {
-      if (targetSnapshots.some((snapshot) => localDayKey(String(snapshot.dueDate)) === targetDay)) {
+      if (targetSnapshots.some((snapshot) => localDayKey(String(snapshot.dueDate)) === targetDay ||
+        localDayKey(String(snapshot.occurrenceDate)) === targetDay)) {
         conflicts.add("one_time_occurrence_target_date_ambiguous");
       } else {
         conflicts.add("one_time_occurrence_identity_ambiguous");

@@ -82,6 +82,10 @@ export interface BudgetSnapshotGenerationPlan {
 
 export const normalizeToLocalDay: (value: Date | string) => Date;
 export const localDayKey: (value: Date | string) => string;
+export const parseLocalCalendarDay: (value: unknown) => Date;
+export const snapshotFreezeDay: (
+  snapshot: Pick<ExistingSnapshotIdentity, "occurrenceDate" | "dueDate">,
+) => Date;
 export const addLocalCalendarYear: (value: Date | string) => Date;
 export const getBudgetMaxCycles: (
   budget: Pick<BudgetGenerationDefinition, "remainingCyclesTotal">,

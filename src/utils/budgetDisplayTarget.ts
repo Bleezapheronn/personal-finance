@@ -1,7 +1,9 @@
 import type { Budget, BudgetSnapshot } from "../db";
+import { snapshotFreezeDay } from "../../server/shared/budgetSnapshotGeneration.js";
 
 type PercentageSource = Pick<Budget | BudgetSnapshot, "amount" | "transactionCost" | "goalPercentage" | "dueDate"> & {
   resolvedTarget?: number | null;
+  occurrenceDate?: Date;
 };
 
 const localDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
@@ -28,7 +30,10 @@ export const occurrenceDisplayTarget = (
   asOf = new Date(),
 ): number | null => {
   if (Number(occurrence.goalPercentage ?? 0) <= 0) return fixedBudgetTarget(occurrence);
-  if (occurrenceIsFrozen(occurrence.dueDate, asOf)) {
+  const freezeDay = occurrence.occurrenceDate
+    ? snapshotFreezeDay({ dueDate: occurrence.dueDate, occurrenceDate: occurrence.occurrenceDate })
+    : occurrence.dueDate;
+  if (occurrenceIsFrozen(freezeDay, asOf)) {
     return occurrence.resolvedTarget == null ? null : Number(occurrence.resolvedTarget);
   }
   return percentageBudgetTarget(occurrence, calendarYearIncome);

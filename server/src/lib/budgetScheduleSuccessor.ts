@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { calculateBudgetOccurrenceSchedule, normalizeToLocalDay } from "../../shared/budgetSnapshotGeneration.js";
-import { catchUpHistoricalOccurrences, occurrenceFrozen, storedBudgetDefinition } from "./budgetOccurrenceModel.js";
+import { catchUpHistoricalOccurrences, occurrenceFrozen, snapshotFrozen, storedBudgetDefinition } from "./budgetOccurrenceModel.js";
 import { normalizeBudgetDefinitionPayload, type NormalizedBudgetDefinitionInput } from "./budgetDefinitionDryRun.js";
 
 type Row = Record<string, unknown>;
@@ -50,10 +50,11 @@ const buildPlan = (db: Database.Database, input: Input): Plan => {
   const successorId = nextBudgetId(db);
   const today = input.asOf;
   const snapshots = predecessor
-    ? db.prepare(`SELECT s.* FROM budgetSnapshots s WHERE s.budgetId = @budgetId
+    ? (db.prepare(`SELECT s.* FROM budgetSnapshots s WHERE s.budgetId = @budgetId
       AND date(s.dueDate) >= date(@today) AND EXISTS (
         SELECT 1 FROM transactions t WHERE t.budgetSnapshotId = s.id
-      ) ORDER BY date(s.dueDate), s.id`).all({ budgetId: input.budgetId, today: today.toISOString() }) as Row[]
+      ) ORDER BY date(s.dueDate), s.id`).all({ budgetId: input.budgetId, today: today.toISOString() }) as Row[])
+      .filter((snapshot) => !snapshotFrozen(snapshot, today))
     : [];
   const old = predecessor ? storedBudgetDefinition(predecessor) : undefined;
   const oldHistoricalCycles = old

@@ -5,10 +5,11 @@ import {
   calculateBudgetOccurrenceSchedule,
   localDayKey,
   normalizeToLocalDay,
+  parseLocalCalendarDay,
   type BudgetGenerationDefinition,
   type BudgetSnapshotGenerationValues,
 } from "../../shared/budgetSnapshotGeneration.js";
-import { occurrenceFrozen } from "./budgetOccurrenceModel.js";
+import { occurrenceFrozen, projectedOccurrenceDays, snapshotFrozen } from "./budgetOccurrenceModel.js";
 
 export type BudgetSnapshotOccurrenceAction =
   | "delete"
@@ -34,6 +35,13 @@ interface NormalizedInput {
   amount?: number;
   transactionCost?: number | null;
   isFlexible?: boolean;
+  dueDate?: Date;
+  alignOneTimeDefinition?: boolean;
+}
+
+interface DefinitionDateChange {
+  from: string;
+  to: string;
 }
 
 interface Plan {
@@ -44,6 +52,7 @@ interface Plan {
   existingOccurrence?: Row;
   candidate?: BudgetSnapshotGenerationValues;
   cycleIndex?: number;
+  definitionDateChange?: DefinitionDateChange;
   linkedTransactionCount: number;
   ambiguousLegacyReferenceCount: number;
   validationErrors: string[];
@@ -73,9 +82,11 @@ export interface BudgetSnapshotOccurrenceResponse {
   linkedTransactionCount: number;
   ambiguousLegacyReferenceCount: number;
   occurrenceReused: boolean;
+  definitionDateChange?: DefinitionDateChange;
   rowsChanged: {
     budgetSnapshots: number;
     transactions: number;
+    budgets: number;
     total: number;
   };
   validationErrors: string[];
@@ -90,7 +101,7 @@ export interface BudgetSnapshotOccurrenceResponse {
     rawRowsIncluded: false;
     unrelatedSnapshotsMutated: false;
     unrelatedTransactionsMutated: false;
-    budgetDefinitionsMutated: false;
+    budgetDefinitionsMutated: boolean;
   };
 }
 
@@ -128,7 +139,7 @@ const ACTION_FIELDS: Record<BudgetSnapshotOccurrenceAction, Set<string>> = {
   unlink: new Set(["transactionId", "snapshotId"]),
   createAndLink: new Set(["budgetId", "occurrenceDate", "transactionId"]),
   setActive: new Set(["snapshotId", "isActive"]),
-  correct: new Set(["snapshotId", "amount", "transactionCost", "isFlexible"]),
+  correct: new Set(["snapshotId", "amount", "transactionCost", "isFlexible", "dueDate", "alignOneTimeDefinition"]),
 };
 
 const CONTROL_FIELDS = new Set([
@@ -249,6 +260,24 @@ const normalizePayload = (
     }
     normalized.isFlexible = payload.isFlexible;
   }
+  if (action === "correct") {
+    if (payload.dueDate !== undefined) {
+      try {
+        normalized.dueDate = parseLocalCalendarDay(payload.dueDate);
+      } catch {
+        throw new BudgetSnapshotOccurrenceRequestError("occurrence_due_date_invalid");
+      }
+    }
+    if (payload.alignOneTimeDefinition !== undefined) {
+      if (typeof payload.alignOneTimeDefinition !== "boolean") {
+        throw new BudgetSnapshotOccurrenceRequestError("align_one_time_definition_invalid");
+      }
+      normalized.alignOneTimeDefinition = payload.alignOneTimeDefinition;
+    }
+    if (normalized.alignOneTimeDefinition && !normalized.dueDate) {
+      throw new BudgetSnapshotOccurrenceRequestError("occurrence_due_date_required");
+    }
+  }
   return normalized;
 };
 
@@ -340,6 +369,7 @@ const buildPlan = (
   let existingOccurrence: Row | undefined;
   let candidate: BudgetSnapshotGenerationValues | undefined;
   let cycleIndex: number | undefined;
+  let definitionDateChange: DefinitionDateChange | undefined;
 
   if ((input.action === "delete" || input.action === "link") && !snapshot) {
     validationErrors.push("snapshot_not_found");
@@ -407,7 +437,44 @@ const buildPlan = (
   }
   if (input.action === "correct") {
     if (!snapshot) validationErrors.push("snapshot_not_found");
-    else if (!occurrenceFrozen(String(snapshot.dueDate))) validationErrors.push("occurrence_not_frozen");
+    else if (!snapshotFrozen(snapshot)) validationErrors.push("occurrence_not_frozen");
+    else if (budget && input.dueDate) {
+      const destination = localDayKey(input.dueDate);
+      const originalDay = localDayKey(String(snapshot.occurrenceDate));
+      const currentDay = localDayKey(String(snapshot.dueDate));
+      const definitionDay = localDayKey(String(budget.dueDate));
+      const otherSnapshots = db.prepare(
+        "SELECT occurrenceDate, dueDate FROM budgetSnapshots WHERE budgetId = ? AND id <> ?",
+      ).all(snapshot.budgetId, snapshot.id) as Array<{ occurrenceDate: string; dueDate: string }>;
+      const dateOccupied = (day: string) => otherSnapshots.some((row) =>
+        localDayKey(row.occurrenceDate) === day || localDayKey(row.dueDate) === day);
+
+      if (destination !== currentDay || input.alignOneTimeDefinition) {
+        if (!occurrenceFrozen(String(snapshot.occurrenceDate))) {
+          validationErrors.push("occurrence_scheduled_day_not_frozen");
+        }
+        if (dateOccupied(destination)) {
+          validationErrors.push("occurrence_due_date_occupied");
+        } else if (destination !== currentDay && destination !== originalDay &&
+          budget.frequency !== "once" &&
+          projectedOccurrenceDays({ ...budget, isActive: 1 }, input.dueDate)
+            .some(({ dueDate }) => localDayKey(dueDate) === destination)) {
+          validationErrors.push("occurrence_due_date_recurring_cycle");
+        }
+      }
+
+      if (input.alignOneTimeDefinition) {
+        if (budget.frequency !== "once" || snapshot.frequency !== "once") {
+          validationErrors.push("occurrence_alignment_requires_one_time_budget");
+        } else if (definitionDay !== destination) {
+          if (dateOccupied(definitionDay)) {
+            validationErrors.push("occurrence_definition_date_occupied");
+          } else {
+            definitionDateChange = { from: definitionDay, to: destination };
+          }
+        }
+      }
+    }
   }
 
   if (input.action === "unlink" && transaction) {
@@ -559,6 +626,14 @@ const buildPlan = (
       : snapshot
         ? localDayKey(String(snapshot.occurrenceDate))
         : null,
+    ...(input.action === "correct" ? {
+      dueDate: input.dueDate ? localDayKey(input.dueDate) : null,
+      alignOneTimeDefinition: input.alignOneTimeDefinition === true,
+      definitionDateChange: definitionDateChange ?? null,
+      amount: input.amount,
+      transactionCost: input.transactionCost,
+      isFlexible: input.isFlexible,
+    } : {}),
     snapshot: snapshot ?? null,
     budget: budget ?? null,
     transaction: transaction ?? null,
@@ -575,6 +650,7 @@ const buildPlan = (
     existingOccurrence,
     candidate,
     cycleIndex,
+    definitionDateChange,
     linkedTransactionCount,
     ambiguousLegacyReferenceCount,
     validationErrors: uniqueErrors,
@@ -590,6 +666,7 @@ const response = (
     sqliteMutated?: boolean;
     snapshotRows?: number;
     transactionRows?: number;
+    budgetRows?: number;
     code?: string;
   },
 ): BudgetSnapshotOccurrenceResponse => {
@@ -597,6 +674,7 @@ const response = (
   if (options.code && !errors.includes(options.code)) errors.push(options.code);
   const snapshotRows = options.snapshotRows ?? 0;
   const transactionRows = options.transactionRows ?? 0;
+  const budgetRows = options.budgetRows ?? 0;
   const ok = errors.length === 0;
   return {
     ok,
@@ -632,10 +710,12 @@ const response = (
     linkedTransactionCount: plan.linkedTransactionCount,
     ambiguousLegacyReferenceCount: plan.ambiguousLegacyReferenceCount,
     occurrenceReused: Boolean(plan.existingOccurrence),
+    ...(ok && plan.definitionDateChange ? { definitionDateChange: plan.definitionDateChange } : {}),
     rowsChanged: {
       budgetSnapshots: snapshotRows,
       transactions: transactionRows,
-      total: snapshotRows + transactionRows,
+      budgets: budgetRows,
+      total: snapshotRows + transactionRows + budgetRows,
     },
     validationErrors: errors,
     warnings: plan.warnings,
@@ -654,7 +734,7 @@ const response = (
       rawRowsIncluded: false,
       unrelatedSnapshotsMutated: false,
       unrelatedTransactionsMutated: false,
-      budgetDefinitionsMutated: false,
+      budgetDefinitionsMutated: budgetRows > 0,
     },
   };
 };
@@ -758,6 +838,7 @@ export const budgetSnapshotOccurrenceRealWrite = (
     }
     let snapshotRows = 0;
     let transactionRows = 0;
+    let budgetRows = 0;
     const snapshotExistedBefore = Boolean(plan.snapshot);
     let snapshotId = plan.snapshot ? Number(plan.snapshot.id) : undefined;
     if (action === "delete") {
@@ -768,11 +849,21 @@ export const budgetSnapshotOccurrenceRealWrite = (
       snapshotRows = db.prepare("UPDATE budgetSnapshots SET isActive = @isActive, updatedAt = @updatedAt WHERE id = @id")
         .run({ id: snapshotId, isActive: plan.input.isActive ? 1 : 0, updatedAt: new Date().toISOString() }).changes;
     } else if (action === "correct") {
+      const updatedAt = new Date().toISOString();
+      const dueDate = plan.input.dueDate &&
+        localDayKey(plan.input.dueDate) !== localDayKey(String(plan.snapshot?.dueDate))
+        ? plan.input.dueDate.toISOString()
+        : null;
       snapshotRows = db.prepare(`UPDATE budgetSnapshots SET amount=@amount, transactionCost=@transactionCost,
-        isFlexible=@isFlexible, updatedAt=@updatedAt WHERE id=@id`).run({
+        isFlexible=@isFlexible, dueDate=COALESCE(@dueDate, dueDate), updatedAt=@updatedAt WHERE id=@id`).run({
         id: snapshotId, amount: plan.input.amount, transactionCost: plan.input.transactionCost,
-        isFlexible: plan.input.isFlexible ? 1 : 0, updatedAt: new Date().toISOString(),
+        isFlexible: plan.input.isFlexible ? 1 : 0, dueDate, updatedAt,
       }).changes;
+      if (plan.definitionDateChange) {
+        // The previous date was only a projection. A lifecycle edit would materialize it.
+        budgetRows = db.prepare("UPDATE budgets SET dueDate = ?, updatedAt = ? WHERE id = ?")
+          .run(plan.input.dueDate!.toISOString(), updatedAt, plan.budget!.id).changes;
+      }
     } else if (action === "create" || action === "createAndLink") {
       if (!snapshotId && plan.candidate) {
         snapshotId = insertSnapshot(db, plan.candidate);
@@ -830,15 +921,17 @@ export const budgetSnapshotOccurrenceRealWrite = (
           : action === "createAndLink" ? 1 : 0;
     if (
       snapshotRows !== expectedSnapshotRows ||
-      transactionRows !== expectedTransactionRows
+      transactionRows !== expectedTransactionRows ||
+      budgetRows !== (plan.definitionDateChange ? 1 : 0)
     ) {
       throw new Error("budget_snapshot_occurrence_change_count_mismatch");
     }
     return response(plan, {
       dryRun: false,
-      sqliteMutated: snapshotRows + transactionRows > 0,
+      sqliteMutated: snapshotRows + transactionRows + budgetRows > 0,
       snapshotRows,
       transactionRows,
+      budgetRows,
     });
   }).immediate();
 };

@@ -20,6 +20,8 @@ export interface BudgetSnapshotOccurrenceInput {
   amount?: number;
   transactionCost?: number | null;
   isFlexible?: boolean;
+  dueDate?: string;
+  alignOneTimeDefinition?: boolean;
 }
 
 export interface BudgetSnapshotOccurrenceResponse {
@@ -39,9 +41,11 @@ export interface BudgetSnapshotOccurrenceResponse {
   linkedTransactionCount: number;
   ambiguousLegacyReferenceCount: number;
   occurrenceReused: boolean;
+  definitionDateChange?: { from: string; to: string };
   rowsChanged: {
     budgetSnapshots: number;
     transactions: number;
+    budgets: number;
     total: number;
   };
   validationErrors: string[];

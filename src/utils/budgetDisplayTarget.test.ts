@@ -13,4 +13,11 @@ it("never recomputes a frozen percentage occurrence from current income", () => 
   expect(occurrenceDisplayTarget({ ...base, dueDate: new Date("2026-12-31T00:00:00"), resolvedTarget: 250 }, 9_000, new Date("2027-01-01T00:00:00"))).toBe(250);
   expect(occurrenceDisplayTarget({ ...base, dueDate: new Date("2026-12-31T00:00:00") }, 9_000, new Date("2027-01-01T00:00:00"))).toBeNull();
 });
+
+it("keeps the frozen target when a past cycle is corrected to a future date", () => {
+  expect(occurrenceDisplayTarget({
+    ...base, dueDate: new Date("2027-12-31T00:00:00"), occurrenceDate: new Date("2026-12-31T00:00:00"),
+    resolvedTarget: 250,
+  }, 9_000, new Date("2027-01-01T00:00:00"))).toBe(250);
+});
 });

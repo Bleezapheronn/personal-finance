@@ -44,6 +44,41 @@ const snapshot = (overrides: Partial<BudgetSnapshot> = {}): BudgetSnapshot => ({
 });
 
 describe("Budget occurrence selector", () => {
+  test("shows one corrected Sinking Fund card when the one-time definition is aligned", () => {
+    const corrected = snapshot({
+      description: "Sinking Fund", frequency: "once", isGoal: true,
+      occurrenceDate: date("2026-06-30"), dueDate: date("2026-07-30"),
+    });
+    const definition = baseBudget({
+      description: "Sinking Fund", frequency: "once", isGoal: true,
+      projectionStartsOn: date("2026-06-30"), dueDate: date("2026-07-31"),
+    });
+    const select = (dueDate: Date) => selectBudgetOccurrences({
+      budgets: [{ ...definition, dueDate }], snapshots: [corrected],
+      through: date("2026-11-26"), goalOnly: true,
+    });
+    expect(select(definition.dueDate).map((row) => [row.dueDate.getDate(), row.source])).toEqual([
+      [31, "projected"], [30, "snapshot"],
+    ]);
+    expect(select(corrected.dueDate).map((row) => [row.dueDate, row.budgetSnapshotId])).toEqual([
+      [corrected.dueDate, corrected.id],
+    ]);
+    expect(select(corrected.occurrenceDate).map((row) => row.dueDate)).toEqual([corrected.dueDate]);
+  });
+
+  test("a recurring correction covers its original cycle and remains editable in History", () => {
+    const corrected = snapshot({ dueDate: date("2026-09-02") });
+    const inputs = {
+      budgets: [baseBudget({ remainingCyclesTotal: 4 })],
+      snapshots: [corrected],
+      through: date("2026-08-25"),
+    };
+    expect(selectBudgetOccurrences(inputs).map((row) => row.dueDate.getDate())).toEqual([22, 15, 1]);
+    expect(selectBudgetOccurrences({ ...inputs, historicalOnly: true })[0]).toMatchObject({
+      budgetSnapshotId: corrected.id, dueDate: corrected.dueDate,
+    });
+  });
+
   test("retains a frozen snapshot and derives missing overdue dates", () => {
     const rows = selectBudgetOccurrences({
       budgets: [baseBudget()],
