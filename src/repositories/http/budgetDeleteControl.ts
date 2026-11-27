@@ -13,7 +13,15 @@ export const shouldShowBudgetDeleteControl = (
 export const budgetDeleteBlockedMessage = (
   plan: BudgetDeleteWriteResponse,
 ): string =>
-  `Budget deletion blocked: ${plan.transactionDependencyCount} protected transaction dependency/dependencies and ${plan.conflictCount} conflict(s). No rows changed.`;
+  [
+    `Budget deletion blocked. ${plan.transactionDependencyCount} protected transaction dependency/dependencies and ${plan.conflictCount} conflict(s). No rows changed.`,
+    ...(plan.canonicalTransactionReferenceCount > 0 ? ["Unlink the linked transactions first."] : []),
+    ...(plan.legacyDirectTransactionReferenceCount > 0
+      ? ["If a legacy reference remains, open Transaction Details and choose Review legacy budget reference."]
+      : []),
+    ...(plan.snapshotCount > 0 ? ["Open Definition Occurrences to review the stored occurrences."] : []),
+    ...(plan.validationErrors.length > 0 ? ["Review the Budget dependencies before retrying."] : []),
+  ].join(" ");
 
 export const budgetDeleteConfirmationMessage = (
   plan: BudgetDeleteWriteResponse,

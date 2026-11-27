@@ -19,6 +19,7 @@ import {
 } from "@ionic/react";
 import { close, checkmarkCircle } from "ionicons/icons";
 import { Transaction, Category, Recipient } from "../db";
+import { budgetOccurrenceErrorMessage } from "../utils/budgetOccurrenceMessages";
 
 interface LinkPastTransactionsModalProps {
   isOpen: boolean;
@@ -101,7 +102,7 @@ export const LinkPastTransactionsModal: React.FC<
       onClose();
     } catch (err) {
       console.error("Error linking transactions:", err);
-      setError("Failed to link transactions");
+      setError(budgetOccurrenceErrorMessage(err, "Failed to link transactions"));
     } finally {
       setLoading(false);
     }

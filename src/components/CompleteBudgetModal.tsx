@@ -33,6 +33,7 @@ import {
   shouldInitializeOccurrencePaymentForm,
   unpaidOccurrenceTargetAmount,
 } from "../utils/budgetPaymentPrefill";
+import { budgetOccurrenceErrorMessage } from "../utils/budgetOccurrenceMessages";
 
 interface BudgetOccurrence {
   budgetId: number;
@@ -412,7 +413,7 @@ export const CompleteBudgetModal: React.FC<CompleteBudgetModalProps> = ({
       onComplete();
     } catch (error) {
       console.error("Error unlinking transaction:", error);
-      setErrorMsg("Failed to unlink transaction");
+      setErrorMsg(budgetOccurrenceErrorMessage(error, "Failed to unlink transaction"));
     }
   };
 

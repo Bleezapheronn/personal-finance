@@ -91,6 +91,7 @@ import {
 import { createBasicTransactionInDisposableSqlite } from "../repositories/http/transactionBasicWriteExperiment";
 import {
   dryRunBudgetSnapshotOccurrence,
+  reviewAndUnlinkBudgetTransaction,
   writeBudgetSnapshotOccurrence,
 } from "../repositories/http/budgetSnapshotOccurrenceWrite";
 import {
@@ -862,25 +863,10 @@ const BudgetPage: React.FC = () => {
     ) {
       throw new Error("budget_snapshot_occurrence_writes_unavailable");
     }
-    const input = {
+    return reviewAndUnlinkBudgetTransaction({
       transactionId: transaction.id!,
-      ...(transaction.budgetSnapshotId != null
-        ? { snapshotId: transaction.budgetSnapshotId }
-        : {}),
-    };
-    const dryRun = await dryRunBudgetSnapshotOccurrence("unlink", input);
-    if (
-      !window.confirm(
-        "Remove this Budget link? The Transaction and occurrence will remain.",
-      )
-    )
-      return false;
-    await writeBudgetSnapshotOccurrence(
-      "unlink",
-      input,
-      dryRun.planFingerprint!,
-    );
-    return true;
+      snapshotId: transaction.budgetSnapshotId,
+    });
   };
 
   // Load all data
@@ -1678,6 +1664,7 @@ const BudgetPage: React.FC = () => {
   const handleSetBudgetActiveInSqlite = async (
     budget: Budget,
     isActive: boolean,
+    deleteBlocker?: string,
   ) => {
     if (!budget.id || !budget.accountId) {
       setError("Budget lifecycle update requires a valid Budget and Account.");
@@ -1709,6 +1696,7 @@ const BudgetPage: React.FC = () => {
     try {
       const dryRun = await dryRunBudgetLifecycle("update", input);
       const confirmed = window.confirm(
+        (deleteBlocker ? `${deleteBlocker}\n\n` : "") +
         `${isActive ? "Reactivate" : "Deactivate"} this Budget?\n\n` +
           `Unlinked current/future occurrences to remove: ${dryRun.unlinkedFutureSnapshotsProposedForCleanup}\n` +
           `Linked occurrences retained: ${dryRun.linkedSnapshotsProtected}\n\n` +
@@ -1734,10 +1722,13 @@ const BudgetPage: React.FC = () => {
         const plan = await dryRunBudgetDelete(budgetId);
         if (!plan.eligible || !plan.planFingerprint || plan.snapshotCount > 0) {
           const budget = budgets.find((candidate) => candidate.id === budgetId);
-          if (budget) {
-            await handleSetBudgetActiveInSqlite(budget, false);
+          const blocker = plan.eligible
+            ? "This Budget has stored occurrences. Open Definition Occurrences to remove them before deleting the definition."
+            : budgetDeleteBlockedMessage(plan);
+          if (budget?.isActive) {
+            await handleSetBudgetActiveInSqlite(budget, false, blocker);
           } else {
-            setError(budgetDeleteBlockedMessage(plan));
+            setError(blocker);
           }
           return;
         }
@@ -1992,6 +1983,7 @@ const BudgetPage: React.FC = () => {
       setMatchingTransactionsForLink([]);
     } catch (err) {
       console.error("Error linking transactions:", err);
+      if (budgetHttpReadonlyExperimentActive) throw err;
       setError("Failed to link transactions");
     }
   };

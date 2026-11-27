@@ -572,6 +572,10 @@ const resolveBudgetLinkage = (
     if (normalized.occurrenceDate !== null) {
       validationErrors.push("occurrenceDate_requires_budgetSnapshotId");
     }
+    if (previousSnapshotId !== null &&
+        (target?.budgetId != null || target?.occurrenceDate != null)) {
+      validationErrors.push("budget_legacy_reference_review_required");
+    }
     return {
       budgetId: null,
       occurrenceDate: null,

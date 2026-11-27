@@ -14,7 +14,8 @@ import { loadAllPages } from "../repositories/paginatedRead";
 import type { RecipientDto } from "../repositories/http/types";
 import { useLocalSqliteRuntime } from "../contexts/LocalSqliteRuntimeContext";
 import { dryRunBudgetLifecycle, writeBudgetLifecycle } from "../repositories/http/budgetLifecycleWriteExperiment";
-import { dryRunBudgetDelete, writeBudgetDelete } from "../repositories/http/budgetDeleteWriteExperiment";
+import { budgetDeleteWriteErrorCode, dryRunBudgetDelete, writeBudgetDelete } from "../repositories/http/budgetDeleteWriteExperiment";
+import { budgetDeleteBlockedMessage } from "../repositories/http/budgetDeleteControl";
 import { dryRunBudgetOccurrenceBatch, writeBudgetOccurrenceBatch } from "../repositories/http/budgetSnapshotOccurrenceBatchWrite";
 import { formatBudgetDefinitionOrdinal } from "../utils/budgetDefinitionFormatting";
 import { isExpenseBudgetAmount } from "../utils/budgetAmountColor";
@@ -136,9 +137,21 @@ const BudgetDefinitions: React.FC = () => {
     const dependency = summary(budget);
     if (dependency.persistedOccurrenceCount > 0 || dependency.transactionDependencyCount > 0) return;
     if (!runtime.budgetDeleteWritesAvailable) { setError("Budget definition deletion is currently unavailable."); return; }
-    const review = await dryRunBudgetDelete(budget.id!);
-    if (!window.confirm("Delete this Budget definition? It has no persisted occurrences or Transaction dependencies.")) return;
-    await writeBudgetDelete(budget.id!, review.planFingerprint!); await load();
+    setError("");
+    try {
+      const review = await dryRunBudgetDelete(budget.id!);
+      if (review.snapshotCount > 0 || !review.eligible || !review.planFingerprint) {
+        setError(budgetDeleteBlockedMessage(review));
+        return;
+      }
+      if (!window.confirm("Delete this Budget definition? It has no persisted occurrences or Transaction dependencies.")) return;
+      await writeBudgetDelete(budget.id!, review.planFingerprint);
+      await load();
+    } catch (error) {
+      setError(budgetDeleteWriteErrorCode(error) === "budget_delete_plan_stale"
+        ? "The Budget dependencies changed after review. Reload the definitions and review deletion again."
+        : "Failed to delete the Budget definition.");
+    }
   };
   const batch = async (action: "setActive" | "delete", snapshotIds: number[], isActive?: boolean) => {
     if (!selected || !runtime.budgetSnapshotOccurrenceWritesAvailable) throw new Error("occurrence_writes_unavailable");
@@ -165,7 +178,7 @@ const BudgetDefinitions: React.FC = () => {
           <IonRow><IonCol size="1.5"><IonAvatar style={{ width: "40px", height: "40px" }} title={accountName(budget.accountId)}>{accountImages.get(budget.accountId ?? -1) ? <IonImg src={accountImages.get(budget.accountId ?? -1)} alt={accountName(budget.accountId)} /> : <div style={{ width: "100%", height: "100%", backgroundColor: "#ccc", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.8rem" }}>{accountName(budget.accountId).charAt(0)}</div>}</IonAvatar></IonCol><IonCol><div className="item-metadata"><IonIcon icon={isExpense(budget) ? arrowUpCircle : arrowDownCircle} className={`item-metadata-icon ${isExpense(budget) ? "expense" : "income"}`} />{recipientName(budget.recipientId)}</div><div style={{ marginTop: "4px" }}><IonChip color="primary" style={{ fontSize: "0.75rem", height: "20px" }}><IonLabel>{frequencyChip(budget)}</IonLabel></IonChip>{scheduleChip(budget) && <IonChip color="primary" style={{ fontSize: "0.75rem", height: "20px" }}><IonLabel>{scheduleChip(budget)}</IonLabel></IonChip>}</div></IonCol></IonRow>
         </IonCol>
         <IonCol size="4" style={{ textAlign: "right", display: "flex", flexDirection: "column", justifyContent: "space-between" }}><div style={{ fontSize: "1.2rem", fontWeight: "bold", color: isExpenseBudgetAmount(budget) ? "#eb445c" : "#009688" }}>{money(definitionDisplayTarget(budget, incomeForYear(budget.dueDate.getFullYear())))}</div>
-          <IonRow className="item-actions"><IonCol className="item-actions-container"><IonButton fill="clear" title="Edit Budget definition" aria-label="Edit Budget definition" onClick={() => history.push(`/budget/edit/${budget.id}`)}><IonIcon icon={createOutline} /></IonButton><IonButton fill="clear" title={`${budget.isActive ? "Deactivate" : "Activate"} Budget definition`} aria-label={`${budget.isActive ? "Deactivate" : "Activate"} Budget definition`} onClick={() => { void submitLifecycle(budget, !budget.isActive); }}><IonIcon color={budget.isActive ? "success" : "medium"} icon={budget.isActive ? checkmarkCircleOutline : closeCircleOutline} /></IonButton><IonButton fill="clear" color="danger" disabled={!deletable} title={deletable ? "Delete Budget definition" : "Delete unavailable: persisted occurrences or Transactions exist"} aria-label="Delete Budget definition" onClick={() => { void deleteDefinition(budget); }}><IonIcon icon={trashOutline} /></IonButton></IonCol></IonRow>
+          <IonRow className="item-actions"><IonCol className="item-actions-container"><IonButton fill="clear" title="Edit Budget definition" aria-label="Edit Budget definition" onClick={() => history.push(`/budget/edit/${budget.id}`)}><IonIcon icon={createOutline} /></IonButton><IonButton fill="clear" title={`${budget.isActive ? "Deactivate" : "Activate"} Budget definition`} aria-label={`${budget.isActive ? "Deactivate" : "Activate"} Budget definition`} onClick={() => { void submitLifecycle(budget, !budget.isActive); }}><IonIcon color={budget.isActive ? "success" : "medium"} icon={budget.isActive ? checkmarkCircleOutline : closeCircleOutline} /></IonButton><IonButton fill="clear" color="danger" disabled={!deletable} title="Delete Budget definition" aria-label="Delete Budget definition" onClick={() => { void deleteDefinition(budget); }}><IonIcon icon={trashOutline} /></IonButton></IonCol></IonRow>
         </IonCol>
       </IonRow></IonGrid></IonItem>;
     })}</IonList>

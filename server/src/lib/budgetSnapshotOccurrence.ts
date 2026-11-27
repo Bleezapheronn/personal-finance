@@ -31,6 +31,7 @@ interface NormalizedInput {
   occurrenceDate?: Date;
   expectedPlanFingerprint?: string;
   expectedCurrentSnapshotId?: number;
+  clearLegacyReferences?: boolean;
   isActive?: boolean;
   amount?: number;
   transactionCost?: number | null;
@@ -44,6 +45,16 @@ interface DefinitionDateChange {
   to: string;
 }
 
+interface UnlinkReview {
+  selectedOccurrence?: { description: string; dueDate: string | null };
+  legacyReference?: {
+    budget?: { id: number | null; description?: string };
+    occurrenceDate?: { day: string | null };
+    matchedOccurrence?: { description: string; dueDate: string | null };
+    ambiguous: boolean;
+  };
+}
+
 interface Plan {
   input: NormalizedInput;
   snapshot?: Row;
@@ -53,6 +64,7 @@ interface Plan {
   candidate?: BudgetSnapshotGenerationValues;
   cycleIndex?: number;
   definitionDateChange?: DefinitionDateChange;
+  unlinkReview?: UnlinkReview;
   linkedTransactionCount: number;
   ambiguousLegacyReferenceCount: number;
   validationErrors: string[];
@@ -83,6 +95,7 @@ export interface BudgetSnapshotOccurrenceResponse {
   ambiguousLegacyReferenceCount: number;
   occurrenceReused: boolean;
   definitionDateChange?: DefinitionDateChange;
+  unlinkReview?: UnlinkReview;
   rowsChanged: {
     budgetSnapshots: number;
     transactions: number;
@@ -136,7 +149,7 @@ const ACTION_FIELDS: Record<BudgetSnapshotOccurrenceAction, Set<string>> = {
     "transactionId",
     "expectedCurrentSnapshotId",
   ]),
-  unlink: new Set(["transactionId", "snapshotId"]),
+  unlink: new Set(["transactionId", "snapshotId", "clearLegacyReferences"]),
   createAndLink: new Set(["budgetId", "occurrenceDate", "transactionId"]),
   setActive: new Set(["snapshotId", "isActive"]),
   correct: new Set(["snapshotId", "amount", "transactionCost", "isFlexible", "dueDate", "alignOneTimeDefinition"]),
@@ -235,6 +248,12 @@ const normalizePayload = (
       payload.expectedCurrentSnapshotId,
       "expected_current_snapshot_id",
     );
+  }
+  if (action === "unlink" && payload.clearLegacyReferences !== undefined) {
+    if (payload.clearLegacyReferences !== true) {
+      throw new BudgetSnapshotOccurrenceRequestError("clear_legacy_references_invalid");
+    }
+    normalized.clearLegacyReferences = true;
   }
   if (allowed.has("occurrenceDate")) {
     normalized.occurrenceDate = occurrenceDate(payload.occurrenceDate);
@@ -353,6 +372,60 @@ const compatibilityWarnings = (transaction: Row, snapshot: Row): string[] => {
 const fingerprint = (value: unknown): string =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+const storedDay = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  try {
+    return localDayKey(value);
+  } catch {
+    return null;
+  }
+};
+
+const describeOccurrence = (snapshot: Row) => ({
+  description: String(snapshot.description),
+  dueDate: storedDay(snapshot.dueDate),
+});
+
+const reviewUnlink = (db: Database.Database, transaction: Row, snapshot?: Row) => {
+  const review: UnlinkReview = snapshot
+    ? { selectedOccurrence: describeOccurrence(snapshot) }
+    : {};
+  const hasBudget = transaction.budgetId != null;
+  const hasDate = transaction.occurrenceDate != null;
+  if (!hasBudget && !hasDate) return { review, matches: [] };
+
+  const legacyBudgetId = typeof transaction.budgetId === "number" &&
+    Number.isSafeInteger(transaction.budgetId) && transaction.budgetId > 0
+    ? transaction.budgetId
+    : undefined;
+  const legacyBudget = rowById(db, "budgets", legacyBudgetId);
+  const day = storedDay(transaction.occurrenceDate);
+  const owner = hasBudget ? legacyBudgetId : snapshot?.budgetId;
+  const matches = owner != null && day
+    ? (db.prepare(
+        "SELECT id, description, occurrenceDate, dueDate FROM budgetSnapshots WHERE budgetId = ? ORDER BY id",
+      ).all(owner) as Row[]).filter((row) =>
+        day === storedDay(row.occurrenceDate) || day === storedDay(row.dueDate))
+    : [];
+  const sameOwner = !hasBudget || Boolean(legacyBudget);
+  const unambiguous = sameOwner && (snapshot
+    ? (!hasBudget || legacyBudgetId === snapshot.budgetId) &&
+      (!hasDate || (matches.length === 1 && matches[0].id === snapshot.id))
+    : hasBudget && matches.length === 1);
+  review.legacyReference = {
+    ...(hasBudget ? {
+      budget: {
+        id: legacyBudgetId ?? null,
+        ...(legacyBudget ? { description: String(legacyBudget.description) } : {}),
+      },
+    } : {}),
+    ...(hasDate ? { occurrenceDate: { day } } : {}),
+    ...(matches.length === 1 ? { matchedOccurrence: describeOccurrence(matches[0]) } : {}),
+    ambiguous: !unambiguous,
+  };
+  return { review, matches };
+};
+
 const buildPlan = (
   db: Database.Database,
   input: NormalizedInput,
@@ -370,6 +443,7 @@ const buildPlan = (
   let candidate: BudgetSnapshotGenerationValues | undefined;
   let cycleIndex: number | undefined;
   let definitionDateChange: DefinitionDateChange | undefined;
+  let unlink: ReturnType<typeof reviewUnlink> | undefined;
 
   if ((input.action === "delete" || input.action === "link") && !snapshot) {
     validationErrors.push("snapshot_not_found");
@@ -414,7 +488,7 @@ const buildPlan = (
         .all({ budgetId: Number(snapshot.budgetId) }) as {
         occurrenceDate: string;
       }[]
-    ).filter((row) => localDayKey(row.occurrenceDate) === snapshotDay).length;
+    ).filter((row) => storedDay(row.occurrenceDate) === snapshotDay).length;
   }
 
   if (snapshot && (input.action === "link" || input.action === "changeLink") &&
@@ -478,15 +552,22 @@ const buildPlan = (
   }
 
   if (input.action === "unlink" && transaction) {
-    if (input.snapshotId !== undefined &&
-        Number(transaction.budgetSnapshotId) !== input.snapshotId) {
+    if ((transaction.budgetSnapshotId ?? undefined) !== input.snapshotId) {
       validationErrors.push("transaction_snapshot_link_stale");
+    } else if (input.snapshotId !== undefined && !snapshot) {
+      validationErrors.push("snapshot_not_found");
+    } else {
+      unlink = reviewUnlink(db, transaction, snapshot);
     }
-    if (
-      transaction.budgetSnapshotId == null &&
-      transaction.budgetId == null &&
-      transaction.occurrenceDate == null
-    ) {
+    const legacyReference = unlink?.review.legacyReference;
+    if (legacyReference && (!snapshot || legacyReference.ambiguous) &&
+        !input.clearLegacyReferences) {
+      validationErrors.push("budget_legacy_reference_review_required");
+    }
+    if (unlink && snapshot && !legacyReference && input.clearLegacyReferences) {
+      validationErrors.push("budget_legacy_reference_absent");
+    }
+    if (unlink && !snapshot && !legacyReference) {
       warnings.push("transaction_already_unlinked");
     }
   }
@@ -637,6 +718,7 @@ const buildPlan = (
     snapshot: snapshot ?? null,
     budget: budget ?? null,
     transaction: transaction ?? null,
+    ...(unlink ? { unlink, clearLegacyReferences: input.clearLegacyReferences === true } : {}),
     linkedTransactionCount,
     ambiguousLegacyReferenceCount,
     candidate: candidate ?? null,
@@ -651,6 +733,7 @@ const buildPlan = (
     candidate,
     cycleIndex,
     definitionDateChange,
+    unlinkReview: unlink?.review,
     linkedTransactionCount,
     ambiguousLegacyReferenceCount,
     validationErrors: uniqueErrors,
@@ -711,6 +794,7 @@ const response = (
     ambiguousLegacyReferenceCount: plan.ambiguousLegacyReferenceCount,
     occurrenceReused: Boolean(plan.existingOccurrence),
     ...(ok && plan.definitionDateChange ? { definitionDateChange: plan.definitionDateChange } : {}),
+    ...(ok && plan.unlinkReview ? { unlinkReview: plan.unlinkReview } : {}),
     rowsChanged: {
       budgetSnapshots: snapshotRows,
       transactions: transactionRows,
@@ -901,7 +985,7 @@ export const budgetSnapshotOccurrenceRealWrite = (
         : db
             .prepare(
               `UPDATE transactions
-               SET budgetSnapshotId = NULL
+               SET budgetSnapshotId = NULL, budgetId = NULL, occurrenceDate = NULL
                WHERE id = @transactionId`,
             )
             .run({ transactionId: plan.input.transactionId }).changes;

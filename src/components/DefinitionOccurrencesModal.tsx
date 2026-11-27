@@ -7,6 +7,7 @@ import { checkmarkCircleOutline, close, closeCircleOutline, trashOutline } from 
 import type { Budget, BudgetSnapshot, Category, Recipient } from "../db";
 import { isExpenseBudgetAmount } from "../utils/budgetAmountColor";
 import { occurrenceDisplayTarget } from "../utils/budgetDisplayTarget";
+import { budgetOccurrenceErrorMessage } from "../utils/budgetOccurrenceMessages";
 
 export type DefinitionOccurrence = BudgetSnapshot & {
   occurrenceDependencySummary?: {
@@ -53,9 +54,9 @@ export const DefinitionOccurrencesModal: React.FC<Props> = ({
   };
   const deleteReason = !budget?.isActive
     ? selectedRows.some((row) => dependency(row).linkedTransactionCount > 0)
-      ? "Selected occurrences with linked Transactions cannot be deleted."
+      ? "Unlink the transactions from the selected occurrences before deleting them."
       : selectedRows.some((row) => dependency(row).ambiguousLegacyReferenceCount > 0)
-        ? "Selected occurrences with ambiguous legacy references cannot be deleted."
+        ? "A transaction still has a legacy reference to a selected occurrence. Open Transaction Details and choose Review legacy budget reference."
         : ""
     : "Deactivate the Budget definition before deleting occurrences.";
   const canDelete = selectedIds.length > 0 && deleteReason === "";
@@ -80,7 +81,12 @@ export const DefinitionOccurrencesModal: React.FC<Props> = ({
   const target = (row: BudgetSnapshot) => occurrenceDisplayTarget(row, incomeForYear(row.dueDate.getFullYear()));
   const run = async (operation: () => Promise<void>) => {
     setError("");
-    try { await operation(); setSelected(new Set()); } catch { setError("Occurrence change could not be completed."); }
+    try {
+      await operation();
+      setSelected(new Set());
+    } catch (error) {
+      setError(budgetOccurrenceErrorMessage(error, "Occurrence change could not be completed."));
+    }
   };
 
   return (

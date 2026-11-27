@@ -84,8 +84,10 @@ import {
   visibleDescriptionSuggestions,
   type DescriptionSuggestion,
 } from "../utils/descriptionAutocomplete";
+import { budgetOccurrenceErrorMessage } from "../utils/budgetOccurrenceMessages";
 import {
   dryRunBudgetSnapshotOccurrence,
+  reviewAndUnlinkBudgetTransaction,
   writeBudgetSnapshotOccurrence,
 } from "../repositories/http/budgetSnapshotOccurrenceWrite";
 import { createBasicTransactionInDisposableSqlite } from "../repositories/http/transactionBasicWriteExperiment";
@@ -1648,7 +1650,7 @@ const BudgetHistory: React.FC = () => {
       await loadData();
     } catch (err) {
       console.error("Error deleting budget occurrence:", err);
-      setError("Failed to delete budget occurrence");
+      setError(budgetOccurrenceErrorMessage(err, "Failed to delete budget occurrence"));
     }
   };
 
@@ -1852,6 +1854,7 @@ const BudgetHistory: React.FC = () => {
       await loadData();
     } catch (err) {
       console.error("Error linking transactions:", err);
+      if (budgetHistoryHttpReadonlyExperimentActive) throw err;
       setError("Failed to link transactions");
     }
   };
@@ -1913,11 +1916,10 @@ const BudgetHistory: React.FC = () => {
     if (!occurrenceWritesActive) {
       throw new Error("budget_snapshot_occurrence_writes_unavailable");
     }
-    const input = { transactionId: transaction.id!, ...(transaction.budgetSnapshotId != null ? { snapshotId: transaction.budgetSnapshotId } : {}) };
-    const dryRun = await dryRunBudgetSnapshotOccurrence("unlink", input);
-    if (!window.confirm("Remove this Budget link? The Transaction and occurrence will remain.")) return false;
-    await writeBudgetSnapshotOccurrence("unlink", input, dryRun.planFingerprint!);
-    return true;
+    return reviewAndUnlinkBudgetTransaction({
+      transactionId: transaction.id!,
+      snapshotId: transaction.budgetSnapshotId,
+    });
   };
 
   const selectedReadInputsTruncated =

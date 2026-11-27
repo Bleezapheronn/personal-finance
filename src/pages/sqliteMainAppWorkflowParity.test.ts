@@ -47,12 +47,10 @@ describe("SQLite main-app workflow parity cleanup", () => {
     expect(modal).toContain("budgetSnapshotId: undefined");
     expect(modal).toContain("budgetId: undefined");
     expect(modal).toContain("occurrenceDate: undefined");
-    expect(budget).toContain('dryRunBudgetSnapshotOccurrence("unlink"');
-    expect(history).toContain('dryRunBudgetSnapshotOccurrence("unlink"');
-    expect(details).toContain('dryRunBudgetSnapshotOccurrence("unlink"');
-    expect(details).toContain(
-      "The Transaction and occurrence will remain.",
-    );
+    expect(budget).toContain("reviewAndUnlinkBudgetTransaction(");
+    expect(history).toContain("reviewAndUnlinkBudgetTransaction(");
+    expect(details).toContain("reviewAndUnlinkBudgetTransaction(");
+    expect(details).toContain("Review legacy budget reference");
   });
 
   it("keeps Transaction Budget management occurrence-based without raw identifiers", () => {

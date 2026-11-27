@@ -26,6 +26,10 @@ export interface BudgetFromTransactionResponse {
     total: number;
   };
   validationErrors: string[];
+  accountDifference?: {
+    transactionAccount: { name: string };
+    budgetAccount: { name: string };
+  };
   planFingerprint?: string;
 }
 
@@ -51,8 +55,12 @@ export const createBudgetFromTransactionInSqlite = async (
       "Create Budget review failed.",
     );
   }
+  const accountDifference = dryRun.accountDifference;
   const confirmed = window.confirm(
     "Create this Budget and link the originating Transaction?\n\n" +
+      (accountDifference
+        ? `This transaction stays in ${accountDifference.transactionAccount.name} and contributes to the Budget on ${accountDifference.budgetAccount.name}.\n\n`
+        : "") +
       "One Budget definition and one occurrence will be created. Only the originating Transaction's Budget linkage fields will change.",
   );
   if (!confirmed) {
@@ -83,4 +91,20 @@ export const createBudgetFromTransactionInSqlite = async (
     );
   }
   return write;
+};
+
+export const budgetFromTransactionErrorMessage = (error: unknown): string => {
+  if (error instanceof LocalApiError) {
+    switch (error.code) {
+      case "budget_from_transaction_currency_unknown":
+        return "Set a currency on both accounts before linking across accounts.";
+      case "budget_from_transaction_currency_mismatch":
+        return "Choose a Budget account with the same currency as the transaction account.";
+      case "budget_from_transaction_plan_stale":
+        return "The accounts or transaction changed after review. Review the Budget again.";
+      case "transaction_already_has_budget_linkage":
+        return "Resolve the existing Budget link in Transaction Details before creating a Budget.";
+    }
+  }
+  return error instanceof Error ? error.message : "Create Budget from Transaction failed.";
 };

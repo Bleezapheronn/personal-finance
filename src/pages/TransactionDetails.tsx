@@ -35,10 +35,13 @@ import type {
   TransactionDto,
 } from "../repositories/http/types";
 import { useLocalSqliteRuntime } from "../contexts/LocalSqliteRuntimeContext";
+import { budgetOccurrenceErrorMessage } from "../utils/budgetOccurrenceMessages";
 import {
   dryRunBudgetSnapshotOccurrence,
+  reviewAndUnlinkBudgetTransaction,
   writeBudgetSnapshotOccurrence,
 } from "../repositories/http/budgetSnapshotOccurrenceWrite";
+import { LocalApiError } from "../api/localApiClient";
 import { EditSnapshotModal } from "../components/EditSnapshotModal";
 
 const asBoolean = (value: boolean | number): boolean =>
@@ -149,6 +152,8 @@ const TransactionDetails: React.FC = () => {
   const [showEditSnapshotModal, setShowEditSnapshotModal] = useState(false);
   const [showRemoveAlert, setShowRemoveAlert] = useState(false);
   const [mutationError, setMutationError] = useState("");
+  const [unlinkBusy, setUnlinkBusy] = useState(false);
+  const [legacyReviewRequired, setLegacyReviewRequired] = useState(false);
   const occurrenceWritesActive =
     httpSelected &&
     authority.ready &&
@@ -162,6 +167,7 @@ const TransactionDetails: React.FC = () => {
         ? normalizeTransaction(selectedTransaction)
         : undefined;
       setTxn(transaction || null);
+      setLegacyReviewRequired(false);
       if (transaction) {
         // Fetch related data
         const [cat, rec, acc] = await Promise.all([
@@ -210,8 +216,11 @@ const TransactionDetails: React.FC = () => {
     fetchDetail();
   });
 
-  const handleRemoveFromBudget = async () => {
-    if (!txn) return;
+  const handleRemoveFromBudget = async (clearLegacyReferences = false) => {
+    if (!txn || unlinkBusy) return;
+    setUnlinkBusy(true);
+    setMutationError("");
+    let writeConfirmed = false;
 
     try {
       if (httpSelected) {
@@ -219,44 +228,45 @@ const TransactionDetails: React.FC = () => {
           setMutationError("Budget occurrence changes are currently unavailable.");
           return;
         }
-        const input = {
+        const confirmed = await reviewAndUnlinkBudgetTransaction({
           transactionId: txn.id!,
-          ...(txn.budgetSnapshotId
-            ? { snapshotId: txn.budgetSnapshotId }
-            : {}),
-        };
-        const dryRun = await dryRunBudgetSnapshotOccurrence("unlink", input);
-        const confirmed = window.confirm(
-          "Remove this Budget link? The Transaction and occurrence will remain.",
-        );
+          snapshotId: txn.budgetSnapshotId,
+          ...(clearLegacyReferences ? { clearLegacyReferences: true } : {}),
+        });
         if (!confirmed) return;
-        await writeBudgetSnapshotOccurrence(
-          "unlink",
-          input,
-          dryRun.planFingerprint!,
-        );
+        writeConfirmed = true;
+        const refreshed = await getSelectedReadRepositories(backend).transactions.getById(txn.id!);
+        if (!refreshed) throw new Error("budget_unlink_refresh_failed");
+        setTxn(normalizeTransaction(refreshed));
       } else {
         await db.transactions.update(txn.id!, {
           budgetSnapshotId: undefined,
           budgetId: undefined,
           occurrenceDate: undefined,
         });
+        setTxn({
+          ...txn,
+          budgetSnapshotId: undefined,
+          budgetId: undefined,
+          occurrenceDate: undefined,
+        });
       }
 
-      // Update local state
-      setTxn({
-        ...txn,
-        budgetSnapshotId: undefined,
-        budgetId: undefined,
-        occurrenceDate: undefined,
-      });
       setLinkedSnapshot(null);
-      setShowRemoveAlert(false);
+      setLegacyReviewRequired(false);
     } catch (error) {
       console.error("Error removing transaction from budget:", error);
+      if (error instanceof LocalApiError && error.code === "budget_legacy_reference_review_required") {
+        setLegacyReviewRequired(true);
+      }
       setMutationError(
-        error instanceof Error ? error.message : "Budget unlink failed.",
+        writeConfirmed
+          ? "The Budget reference was cleared, but the transaction could not be refreshed. Reload it before retrying."
+          : budgetOccurrenceErrorMessage(error, "Budget unlink failed."),
       );
+    } finally {
+      setShowRemoveAlert(false);
+      setUnlinkBusy(false);
     }
   };
 
@@ -545,6 +555,21 @@ const TransactionDetails: React.FC = () => {
           </IonCard>
         )}
 
+        {httpSelected && (legacyReviewRequired ||
+          (txn.budgetSnapshotId == null && (txn.budgetId != null || txn.occurrenceDate != null))) && (
+          <IonCard>
+            <IonCardHeader>Legacy Budget reference</IonCardHeader>
+            <IonCardContent>
+              <IonButton
+                disabled={!occurrenceWritesActive || unlinkBusy}
+                onClick={() => void handleRemoveFromBudget(true)}
+              >
+                Review legacy budget reference
+              </IonButton>
+            </IonCardContent>
+          </IonCard>
+        )}
+
         {/* Recent Activity/History */}
         {history.length > 0 && (
           <IonCard style={{ marginTop: "1.6rem" }}>
@@ -603,7 +628,7 @@ const TransactionDetails: React.FC = () => {
             {
               text: "Remove",
               role: "destructive",
-              handler: handleRemoveFromBudget,
+              handler: () => { void handleRemoveFromBudget(); },
             },
           ]}
         />

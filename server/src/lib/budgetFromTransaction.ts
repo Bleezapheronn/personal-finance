@@ -27,6 +27,20 @@ export const BUDGET_FROM_TRANSACTION_CONFIRMATION =
 
 type Row = Record<string, unknown>;
 
+interface ReviewedAccount {
+  id: number;
+  name: string;
+  currency: string | null;
+}
+
+interface AccountDifference {
+  transactionAccount: ReviewedAccount;
+  budgetAccount: ReviewedAccount;
+}
+
+const currencyKey = (currency: unknown): string =>
+  typeof currency === "string" ? currency.trim().toUpperCase() : "";
+
 interface Plan {
   definition: NormalizedBudgetDefinitionInput;
   definitionDryRun: BudgetDefinitionDryRunResponse;
@@ -34,6 +48,7 @@ interface Plan {
   occurrenceDate: Date;
   targetBudgetId: number;
   validationErrors: string[];
+  accountDifference?: AccountDifference;
   planFingerprint?: string;
 }
 
@@ -57,6 +72,7 @@ export interface BudgetFromTransactionResponse {
   };
   validationErrors: string[];
   warnings: string[];
+  accountDifference?: AccountDifference;
   planFingerprint?: string;
   code?: string;
   safety: {
@@ -177,6 +193,7 @@ const buildPlan = (
     "create",
   );
   const validationErrors = [...definitionDryRun.validationErrors];
+  let accountDifference: AccountDifference | undefined;
   const transaction = db
     .prepare("SELECT * FROM transactions WHERE id = ?")
     .get(payload.transactionId) as Row | undefined;
@@ -188,11 +205,19 @@ const buildPlan = (
     if (Number(transaction.categoryId) !== definition.categoryId) {
       validationErrors.push("snapshot_category_mismatch");
     }
-    if (
-      transaction.accountId == null ||
-      Number(transaction.accountId) !== definition.accountId
-    ) {
-      validationErrors.push("snapshot_account_mismatch");
+    if (Number(transaction.accountId) !== definition.accountId) {
+      const readAccount = db.prepare("SELECT id, name, currency FROM accounts WHERE id = ?");
+      const transactionAccount = readAccount.get(transaction.accountId) as ReviewedAccount | undefined;
+      const budgetAccount = readAccount.get(definition.accountId) as ReviewedAccount | undefined;
+      const transactionCurrency = currencyKey(transactionAccount?.currency);
+      const budgetCurrency = currencyKey(budgetAccount?.currency);
+      if (!transactionCurrency || !budgetCurrency) {
+        validationErrors.push("budget_from_transaction_currency_unknown");
+      } else if (transactionCurrency !== budgetCurrency) {
+        validationErrors.push("budget_from_transaction_currency_mismatch");
+      } else if (transactionAccount && budgetAccount) {
+        accountDifference = { transactionAccount, budgetAccount };
+      }
     }
     if (
       definition.recipientId != null &&
@@ -233,6 +258,7 @@ const buildPlan = (
   const state = {
     definition,
     transaction,
+    accountDifference,
     targetBudgetId,
     transactionId: payload.transactionId,
     occurrenceDate: localDayKey(payload.occurrenceDate),
@@ -255,6 +281,7 @@ const buildPlan = (
     occurrenceDate: payload.occurrenceDate,
     targetBudgetId,
     validationErrors: uniqueErrors,
+    accountDifference,
     ...(uniqueErrors.length === 0
       ? {
           planFingerprint: createHash("sha256")
@@ -300,7 +327,8 @@ const response = (
       total: budgets + snapshots + transactions,
     },
     validationErrors: errors,
-    warnings: [],
+    warnings: plan?.accountDifference ? ["snapshot_account_differs"] : [],
+    ...(plan?.accountDifference ? { accountDifference: plan.accountDifference } : {}),
     ...(plan?.planFingerprint
       ? { planFingerprint: plan.planFingerprint }
       : {}),

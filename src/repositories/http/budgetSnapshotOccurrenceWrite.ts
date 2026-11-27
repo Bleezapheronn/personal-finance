@@ -15,6 +15,7 @@ export interface BudgetSnapshotOccurrenceInput {
   budgetId?: number;
   transactionId?: number;
   expectedCurrentSnapshotId?: number;
+  clearLegacyReferences?: true;
   occurrenceDate?: Date | string;
   isActive?: boolean;
   amount?: number;
@@ -42,6 +43,15 @@ export interface BudgetSnapshotOccurrenceResponse {
   ambiguousLegacyReferenceCount: number;
   occurrenceReused: boolean;
   definitionDateChange?: { from: string; to: string };
+  unlinkReview?: {
+    selectedOccurrence?: { description: string; dueDate: string | null };
+    legacyReference?: {
+      budget?: { id: number | null; description?: string };
+      occurrenceDate?: { day: string | null };
+      matchedOccurrence?: { description: string; dueDate: string | null };
+      ambiguous: boolean;
+    };
+  };
   rowsChanged: {
     budgetSnapshots: number;
     transactions: number;
@@ -132,4 +142,39 @@ export const executeReviewedBudgetSnapshotOccurrence = async (
     dryRun.planFingerprint!,
   );
   return { dryRun, write };
+};
+
+export const reviewAndUnlinkBudgetTransaction = async (
+  input: Pick<BudgetSnapshotOccurrenceInput, "transactionId" | "snapshotId" | "clearLegacyReferences">,
+): Promise<boolean> => {
+  const review = await dryRunBudgetSnapshotOccurrence("unlink", input);
+  if (!review.wouldMutate) return true;
+  const selected = review.unlinkReview?.selectedOccurrence;
+  const legacy = review.unlinkReview?.legacyReference;
+  const lines = [
+    selected
+      ? `Remove the Budget link to ${selected.description}${selected.dueDate ? ` (${selected.dueDate})` : ""}?`
+      : "Clear the legacy Budget reference from this transaction?",
+  ];
+  if (legacy) {
+    lines.push("These saved fields will be cleared.");
+    if (legacy.budget) {
+      const id = legacy.budget.id === null ? "invalid ID" : `ID ${legacy.budget.id}`;
+      lines.push(`Budget — ${legacy.budget.description ? `${legacy.budget.description} (${id})` : id}`);
+    }
+    if (legacy.occurrenceDate) {
+      lines.push(`Occurrence date — ${legacy.occurrenceDate.day ?? "invalid date"}`);
+    }
+    if (legacy.matchedOccurrence) {
+      const { description, dueDate } = legacy.matchedOccurrence;
+      lines.push(`Matching occurrence — ${description}${dueDate ? ` (${dueDate})` : ""}`);
+    }
+    if (legacy.ambiguous) {
+      lines.push("The saved fields cannot be verified as a single link to this occurrence. Confirm only if you intend to remove the displayed reference.");
+    }
+  }
+  lines.push("The Transaction and any Budget occurrences will remain.");
+  if (!window.confirm(lines.join("\n\n"))) return false;
+  await writeBudgetSnapshotOccurrence("unlink", input, review.planFingerprint!);
+  return true;
 };

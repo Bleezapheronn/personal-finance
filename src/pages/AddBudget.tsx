@@ -69,7 +69,7 @@ import {
   budgetActiveStateForSubmission,
   shouldShowBudgetLifecycleActiveControl,
 } from "./budgetLifecycleForm";
-import { createBudgetFromTransactionInSqlite } from "../repositories/http/budgetFromTransactionWrite";
+import { budgetFromTransactionErrorMessage, createBudgetFromTransactionInSqlite } from "../repositories/http/budgetFromTransactionWrite";
 import "./AddBudget.css";
 import {
   rankDescriptionSuggestions,
@@ -1167,11 +1167,7 @@ const AddBudget: React.FC = () => {
           );
           return;
         }
-        setErrorMsg(
-          error instanceof Error
-            ? error.message
-            : "Create Budget from Transaction failed.",
-        );
+        setErrorMsg(budgetFromTransactionErrorMessage(error));
         return;
       }
       if (budgetLifecycleWriteExperimentActive) {

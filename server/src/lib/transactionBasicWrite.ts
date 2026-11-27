@@ -448,33 +448,20 @@ export const transactionBasicRealWrite = (
   capabilities: TransactionWriteCapabilities = { costBudget: false },
 ): TransactionBasicWriteResponse => {
   const dataPayload = validateTransactionBasicWritePayload(payload, action);
-  const dryRun = transactionBasicDryRun(
-    db,
-    dataPayload,
-    action,
-    capabilities,
-  );
-
-  if (!dryRun.ok) {
-    return response({
-      action,
-      dryRun,
-      targetId: dryRun.targetId,
-      rowsChanged: 0,
-      sqliteMutated: false,
-      validationErrors: [
-        ...dryRun.validationErrors,
-        ...dryRun.unsupportedReasons,
-      ],
-      resultCodes: ["write_has_validation_errors", "no_mutation_performed"],
-      code:
-        dryRun.code ??
-        dryRun.validationErrors[0] ??
-        dryRun.unsupportedReasons[0],
-    });
-  }
-
-  const transaction = db.transaction(() => {
+  return db.transaction(() => {
+    const dryRun = transactionBasicDryRun(db, dataPayload, action, capabilities);
+    if (!dryRun.ok) {
+      return response({
+        action,
+        dryRun,
+        targetId: dryRun.targetId,
+        rowsChanged: 0,
+        sqliteMutated: false,
+        validationErrors: [...dryRun.validationErrors, ...dryRun.unsupportedReasons],
+        resultCodes: ["write_has_validation_errors", "no_mutation_performed"],
+        code: dryRun.code ?? dryRun.validationErrors[0] ?? dryRun.unsupportedReasons[0],
+      });
+    }
     const normalized = normalizeTransactionPayloadForWrite(
       db,
       dataPayload,
@@ -484,6 +471,5 @@ export const transactionBasicRealWrite = (
     return action === "create"
       ? createTransaction(db, normalized, dryRun)
       : updateTransaction(db, normalized, dryRun, capabilities);
-  });
-  return transaction();
+  }).immediate();
 };
