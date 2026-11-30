@@ -42,6 +42,7 @@ import SmsImportTemplateEditor from "./pages/SmsImportTemplateEditor";
 import Reports from "./pages/Reports";
 import Settings from "./pages/Settings"; // NEW
 import RuntimeSettings from "./pages/RuntimeSettings";
+import GettingStarted from "./pages/GettingStarted";
 import {
   LocalSqliteRuntimeProvider,
   useLocalSqliteRuntime,
@@ -116,6 +117,9 @@ const InnerApp: React.FC = () => {
             <IonList>
               <IonListHeader>System</IonListHeader>
               <IonMenuToggle autoHide={true}>
+                <IonItem button routerLink="/getting-started">
+                    <IonLabel>Getting Started</IonLabel>
+                </IonItem>
                 <IonItem button routerLink="/settings">
                     <IonIcon
                       aria-hidden="true"
@@ -190,8 +194,11 @@ const InnerApp: React.FC = () => {
             <Route path="/settings">
               {localRuntime.selected ? <RuntimeSettings /> : <Settings />}
             </Route>
+            <Route exact path="/getting-started">
+              <GettingStarted />
+            </Route>
             <Route exact path="/">
-              <Redirect to="/transactions" />
+              <GettingStarted redirectWhenReady />
             </Route>
           </IonRouterOutlet>
           <IonTabBar slot="bottom">

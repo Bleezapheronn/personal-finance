@@ -50,6 +50,7 @@ export interface AccountDto {
   name: string;
   description?: string | null;
   currency?: string | null;
+  providerKey?: string | null;
   imageMimeType?: string | null;
   isActive: number | boolean;
   isCredit: number | boolean;

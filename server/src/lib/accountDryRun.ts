@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { isAccountProviderKey } from "./accountProviderCatalog.js";
 
 export type AccountAction = "create" | "update";
 
@@ -7,6 +8,7 @@ const ACCOUNT_CREATE_FIELDS = new Set([
   "currency",
   "isCredit",
   "creditLimit",
+  "providerKey",
 ]);
 const ACCOUNT_UPDATE_FIELDS = new Set([...ACCOUNT_CREATE_FIELDS, "id"]);
 const FORBIDDEN_FIELDS = new Set([
@@ -28,6 +30,7 @@ export interface NormalizedAccountInput {
   currency: string;
   isCredit: boolean;
   creditLimit: number | null;
+  providerKey: string | null;
 }
 
 export interface AccountDryRunResponse {
@@ -91,6 +94,11 @@ export class AccountDryRunRequestError extends Error {
     this.code = code;
   }
 }
+
+export const accountsSupportProviderKey = (db: Database.Database): boolean =>
+  (db.pragma("table_info(accounts)") as Array<{ name?: unknown }>).some(
+    (column) => String(column.name) === "providerKey",
+  );
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" &&
@@ -165,6 +173,14 @@ const normalizeCreditLimit = (
   return value;
 };
 
+const normalizeProviderKey = (value: unknown): string | null => {
+  if (value === undefined || value === null || value === "") return null;
+  if (!isAccountProviderKey(value)) {
+    throw new AccountDryRunRequestError("providerKey_invalid");
+  }
+  return value;
+};
+
 export const normalizeAccountPayload = (
   payload: unknown,
   action: AccountAction,
@@ -177,12 +193,10 @@ export const normalizeAccountPayload = (
       ? { id: normalizePositiveInteger(input.id, "id") }
       : {}),
     name: normalizeRequiredText(input.name, "name"),
-    currency:
-      input.currency === undefined || input.currency === null
-        ? "KES"
-        : normalizeRequiredText(input.currency, "currency"),
+    currency: normalizeRequiredText(input.currency, "currency"),
     isCredit,
     creditLimit: normalizeCreditLimit(input.creditLimit, isCredit),
+    providerKey: normalizeProviderKey(input.providerKey),
   };
 };
 
@@ -312,6 +326,11 @@ export const accountDryRun = (
 
   if (action === "update" && !previous) {
     validationErrors.push("account_not_found");
+  }
+  if (normalized.providerKey !== null && !accountsSupportProviderKey(db)) {
+    // An established profile is never altered by an ordinary account edit. The
+    // packaged profile migration supplies this column before catalog selection.
+    validationErrors.push("providerKey_schema_unavailable");
   }
 
   const duplicateNameCandidates = countDuplicateNames(

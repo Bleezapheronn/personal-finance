@@ -22,6 +22,7 @@ const approvedFiles = new Set(
     "src/pages/BudgetDefinitions.tsx",
     "src/pages/BudgetHistory.tsx",
     "src/pages/BucketsManagement.tsx",
+    "src/pages/GettingStarted.tsx",
     "src/pages/RecipientsManagement.tsx",
     "src/pages/Reports.tsx",
     "src/pages/RuntimeSettings.tsx",

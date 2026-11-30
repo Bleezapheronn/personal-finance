@@ -1,12 +1,14 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { ensureProductionProfile } from "./profileBootstrap.mjs";
 
 const PROFILE_ROOT_ENV = "PERSONAL_FINANCE_PROFILE_ROOT";
 const INTERNAL_PROOF_ENV = "PF_INTERNAL_PACKAGING_PROOF";
 const INTERNAL_PROOF_RESULT_ENV = "PF_INTERNAL_PACKAGING_PROOF_RESULT";
+const INTERNAL_PROOF_DIAGNOSTICS_ENV = "PF_INTERNAL_PACKAGING_PROOF_DIAGNOSTICS";
 const SCHEDULED_BACKUP_FLAG = "--pf-run-scheduled-backup";
 const RUNTIME_CONFIG_FLAG = "--runtime-config";
 
@@ -21,6 +23,18 @@ const argumentAfter = (name) => {
 };
 
 const scheduledBackupRun = process.argv.includes(SCHEDULED_BACKUP_FLAG);
+if (
+  process.env[INTERNAL_PROOF_ENV] === "true" &&
+  process.env.PF_PROOF_DISABLE_HARDWARE_ACCELERATION === "true"
+) {
+  app.disableHardwareAcceleration();
+}
+if (
+  process.env[INTERNAL_PROOF_ENV] === "true" &&
+  process.env.PF_PROOF_DISABLE_GPU === "true"
+) {
+  app.commandLine.appendSwitch("disable-gpu");
+}
 const scheduledBackupConfigPath = () => {
   const value = argumentAfter(RUNTIME_CONFIG_FLAG);
   if (!value || !path.isAbsolute(value)) throw new Error("runtime_config_argument_required");
@@ -48,6 +62,7 @@ const proofResultPath = () => {
 const appPath = app.getAppPath();
 const runtimeRoot = path.join(appPath, "desktop-dist", "runtime");
 const uiRoot = path.join(appPath, "dist");
+const productionBaselinePath = path.join(appPath, "desktop", "schema", "production", "001-initial.sql");
 const isWithin = (parent, child) => {
   const relative = path.relative(parent, child);
   return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
@@ -95,6 +110,53 @@ let restoreHandoffInProgress = false;
 let runtime;
 let runtimeConfig;
 let token;
+const proofDiagnostics = {
+  configuration: {
+    explicitGpuDisabled: process.env.PF_PROOF_DISABLE_GPU === "true",
+    hardwareAccelerationDisabled: process.env.PF_PROOF_DISABLE_HARDWARE_ACCELERATION === "true",
+    sandbox: true,
+    contextIsolation: true,
+  },
+  lifecycle: [],
+  metrics: [],
+};
+
+const proofDiagnosticsEnabled = () =>
+  process.env[INTERNAL_PROOF_ENV] === "true" && process.env[INTERNAL_PROOF_DIAGNOSTICS_ENV] === "true";
+
+const sanitizeProofText = (value) => String(value ?? "")
+  .replace(/https?:\/\/127\.0\.0\.1:\d+/g, "loopback")
+  .replace(/--pf-runtime-token=\S+/g, "--pf-runtime-token=[redacted]");
+
+const sanitizeMetric = (metric) => ({
+  pid: metric.pid,
+  type: metric.type,
+  serviceName: typeof metric.serviceName === "string" ? metric.serviceName : undefined,
+  name: typeof metric.name === "string" ? metric.name : undefined,
+  creationTime: metric.creationTime,
+  sandboxed: metric.sandboxed,
+  integrityLevel: metric.integrityLevel,
+});
+
+const appendProofLifecycle = (event, details = {}) => {
+  if (!proofDiagnosticsEnabled()) return;
+  proofDiagnostics.lifecycle.push({
+    event,
+    ...details,
+  });
+};
+
+const captureProofMetrics = (point) => {
+  if (!proofDiagnosticsEnabled()) return;
+  try {
+    proofDiagnostics.metrics.push({
+      point,
+      processes: app.getAppMetrics().map(sanitizeMetric),
+    });
+  } catch (error) {
+    appendProofLifecycle("metrics-unavailable", { error: sanitizeProofText(error instanceof Error ? error.message : error) });
+  }
+};
 
 const mimeType = (file) => {
   if (file.endsWith(".js")) return "text/javascript";
@@ -132,7 +194,10 @@ const writeProof = (result) => {
   const outputPath = proofResultPath();
   if (!outputPath) return;
   mkdirSync(path.dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, `${JSON.stringify(result)}\n`, { encoding: "utf8" });
+  writeFileSync(outputPath, `${JSON.stringify({
+    ...result,
+    ...(proofDiagnosticsEnabled() ? { diagnostics: proofDiagnostics } : {}),
+  })}\n`, { encoding: "utf8" });
 };
 
 const createStaticServer = () =>
@@ -198,6 +263,16 @@ const loadRuntime = async () => {
 
 const ensureWindow = async () => {
   const url = `http://${runtimeConfig.frontendHost}:${runtimeConfig.frontendPort}/`;
+  const proofPreloadMode = process.env[INTERNAL_PROOF_ENV] === "true"
+    ? process.env.PF_PROOF_PRELOAD_MODE
+    : undefined;
+  const preloadPath = proofPreloadMode === "none"
+    ? undefined
+    : proofPreloadMode === "empty"
+      ? path.join(appPath, "desktop", "preload-empty.mjs")
+      : proofPreloadMode === "bridge"
+        ? path.join(appPath, "desktop", "preload-bridge.mjs")
+        : path.join(appPath, "desktop", "preload.cjs");
   if (!mainWindow) {
     mainWindow = new BrowserWindow({
       show: false,
@@ -205,15 +280,71 @@ const ensureWindow = async () => {
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
-        preload: path.join(appPath, "desktop", "preload.mjs"),
+        ...(preloadPath ? { preload: preloadPath } : {}),
         additionalArguments: [
           `--pf-runtime-api-url=http://${runtimeConfig.apiHost}:${runtimeConfig.apiPort}`,
           `--pf-runtime-token=${token}`,
         ],
       },
     });
+    if (proofDiagnosticsEnabled()) {
+      mainWindow.webContents.on("did-start-navigation", (_event, navigationUrl, isInPlace, isMainFrame) => {
+        appendProofLifecycle("did-start-navigation", {
+          url: sanitizeProofText(navigationUrl),
+          isInPlace,
+          isMainFrame,
+        });
+      });
+      mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+        appendProofLifecycle("did-fail-load", {
+          errorCode,
+          errorDescription: sanitizeProofText(errorDescription),
+          url: sanitizeProofText(validatedUrl),
+          isMainFrame,
+        });
+        captureProofMetrics("did-fail-load");
+      });
+      mainWindow.webContents.on("render-process-gone", (_event, details) => {
+        appendProofLifecycle("render-process-gone", {
+          reason: details.reason,
+          exitCode: details.exitCode,
+        });
+        captureProofMetrics("render-process-gone");
+      });
+      mainWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
+        appendProofLifecycle("preload-error", {
+          preload: path.basename(preloadPath),
+          error: sanitizeProofText(error instanceof Error ? error.message : error),
+        });
+      });
+      captureProofMetrics("window-created");
+    }
   }
-  await mainWindow.loadURL(url);
+  try {
+    await mainWindow.loadURL(url);
+  } catch (error) {
+    if (process.env[INTERNAL_PROOF_ENV] === "true") {
+      let staticResponse = "unavailable";
+      try {
+        const response = await fetch(url);
+        staticResponse = response.ok ? "ok" : `http_${response.status}`;
+      } catch {
+        staticResponse = "fetch_failed";
+      }
+      writeProof({
+        error: error instanceof Error ? error.message.replace(url, "loopback_ui") : "renderer_load_failed",
+        rendererLoad: "failed",
+        staticResponse,
+      });
+      captureProofMetrics("load-url-rejected");
+      writeProof({
+        error: error instanceof Error ? error.message.replace(url, "loopback_ui") : "renderer_load_failed",
+        rendererLoad: "failed",
+        staticResponse,
+      });
+    }
+    throw error;
+  }
   mainWindow.show();
 };
 
@@ -281,9 +412,11 @@ const handleRestoreHandoff = async () => {
 };
 
 const start = async () => {
+  await ensureProductionProfile({ profileRoot, runtimeConfigPath, baselinePath: productionBaselinePath });
   await loadRuntime();
   await startOwnedRuntime();
   if (process.env[INTERNAL_PROOF_ENV] === "true") {
+    captureProofMetrics("window-loaded");
     const health = await fetch(`http://${runtimeConfig.apiHost}:${runtimeConfig.apiPort}/health`);
     const sqlite = await fetch(
       `http://${runtimeConfig.apiHost}:${runtimeConfig.apiPort}/prototype/repositories/accounts?limit=1`,
@@ -291,11 +424,30 @@ const start = async () => {
     );
     const sqliteBody = await sqlite.json();
     const staticUi = await fetch(`http://${runtimeConfig.frontendHost}:${runtimeConfig.frontendPort}/`);
+    const rendererAccountProbe = await mainWindow.webContents.executeJavaScript(`
+      (async () => {
+        try {
+          const localApi = window.personalFinanceRuntime?.localApi;
+          if (!localApi?.baseUrl || !localApi?.token) return { ok: false, code: "runtime_config_missing" };
+          const response = await fetch(
+            localApi.baseUrl + "/prototype/repositories/accounts?limit=1&offset=0",
+            { headers: { "x-personal-finance-token": localApi.token } },
+          );
+          if (!response.ok) return { ok: false, code: "http_" + response.status };
+          const body = await response.json();
+          return Array.isArray(body.rows) ? { ok: true, code: "ok" } : { ok: false, code: "response_shape_invalid" };
+        } catch {
+          return { ok: false, code: "fetch_failed" };
+        }
+      })()
+    `, true);
     await closeRuntime();
     writeProof({
       apiHealth: health.ok,
       sqliteRead: sqlite.ok && Array.isArray(sqliteBody.rows),
       staticUi: staticUi.ok,
+      rendererAccountProbe: rendererAccountProbe.ok === true,
+      rendererAccountProbeCode: typeof rendererAccountProbe.code === "string" ? rendererAccountProbe.code : "renderer_execution_invalid",
       windowLoaded: true,
       nativeSqlite: true,
       profileExternal: !isWithin(appPath, profileRoot),
@@ -315,10 +467,38 @@ const runScheduledBackup = async () => {
 const pathToFileUrl = (filePath) => new URL(`file:///${filePath.replace(/\\/g, "/")}`).href;
 
 if (ownsInteractiveInstance) {
+  if (proofDiagnosticsEnabled()) {
+    app.on("child-process-gone", (_event, details) => {
+      appendProofLifecycle("child-process-gone", {
+        type: details.type,
+        reason: details.reason,
+        exitCode: details.exitCode,
+        serviceName: details.serviceName,
+        name: details.name,
+      });
+      captureProofMetrics("child-process-gone");
+    });
+    app.on("render-process-gone", (_event, _contents, details) => {
+      appendProofLifecycle("app-render-process-gone", {
+        reason: details.reason,
+        exitCode: details.exitCode,
+      });
+      captureProofMetrics("app-render-process-gone");
+    });
+  }
   app.whenReady().then(scheduledBackupRun ? runScheduledBackup : start).catch(async (error) => {
     if (!scheduledBackupRun) {
-      writeProof({ error: error instanceof Error ? error.message : String(error) });
+      const existingProofPath = proofResultPath();
+      if (!existingProofPath || !existsSync(existingProofPath)) {
+        writeProof({ error: error instanceof Error ? error.message : String(error) });
+      }
       await closeRuntime();
+    }
+    if (!scheduledBackupRun && process.env[INTERNAL_PROOF_ENV] !== "true") {
+      dialog.showErrorBox(
+        "Personal Finance needs recovery",
+        "This profile was not changed. Check that its local profile files are complete, then try again or restore a verified backup.",
+      );
     }
     console.error(error instanceof Error ? error.message : String(error));
     app.exit(1);

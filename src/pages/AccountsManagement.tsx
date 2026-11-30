@@ -77,6 +77,7 @@ import {
   writeAccountDelete,
 } from "../repositories/http/accountDeleteMergeWriteExperiment";
 import { useAccountImageUrls } from "../hooks/useAccountImageUrls";
+import { accountProviderByKey } from "../catalog/accountProviders";
 import { writeLookupActiveState } from "../repositories/http/lookupActiveStateWrite";
 
 import type { Account } from "../db";
@@ -119,6 +120,7 @@ const selectedReadRowToAccount = (row: { id?: unknown }): Account => {
     name: stringValue(source.name) ?? "",
     description: stringValue(source.description),
     currency: stringValue(source.currency),
+    providerKey: stringValue(source.providerKey),
     imageBlob: null,
     isActive: booleanValue(source.isActive) !== false,
     isCredit: booleanValue(source.isCredit) === true,
@@ -380,10 +382,17 @@ const AccountsManagement: React.FC = () => {
                       <IonGrid className="ion-no-padding">
                         <IonRow>
                           <IonCol size="auto">
-                            {account.id && accountImageUrls.has(account.id) ? (
+                            {(
                               <img
-                                src={accountImageUrls.get(account.id)}
+                                src={
+                                  (account.id ? accountImageUrls.get(account.id) : undefined) ??
+                                  accountProviderByKey(account.providerKey)?.assetPath ??
+                                  "/provider-assets/fallback.svg"
+                                }
                                 alt={account.name}
+                                onError={(event) => {
+                                  event.currentTarget.src = "/provider-assets/fallback.svg";
+                                }}
                                 style={{
                                   width: 40,
                                   height: 40,
@@ -393,23 +402,6 @@ const AccountsManagement: React.FC = () => {
                                   opacity: isInactive ? 0.5 : 1,
                                 }}
                               />
-                            ) : (
-                              <div
-                                aria-label={`${account.name} initials`}
-                                style={{
-                                  width: 40,
-                                  height: 40,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  borderRadius: 4,
-                                  marginRight: 8,
-                                  background: "#d7d8da",
-                                  opacity: isInactive ? 0.5 : 1,
-                                }}
-                              >
-                                {account.name.charAt(0).toUpperCase()}
-                              </div>
                             )}
                           </IonCol>
                           <IonCol>

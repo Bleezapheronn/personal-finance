@@ -1,6 +1,11 @@
 import Database from "better-sqlite3";
 import { isSupportedAccountImageMimeType } from "./accountImageBackup.js";
 
+const accountsSupportProviderKey = (db: Database.Database): boolean =>
+  (db.pragma("table_info(accounts)") as Array<{ name?: unknown }>).some(
+    (column) => String(column.name) === "providerKey",
+  );
+
 export type LookupResource =
   | "accounts"
   | "buckets"
@@ -82,7 +87,7 @@ const LOOKUP_CONFIGS: Record<LookupResource, LookupResourceConfig> = {
   accounts: {
     detailKey: "account",
     tableName: "accounts",
-    selectSql: `SELECT id, name, description, currency, imageMimeType, isActive,
+    selectSql: `SELECT id, name, description, currency, providerKey, imageMimeType, isActive,
       isCredit, creditLimit, createdAt, updatedAt FROM accounts`,
     orderBySql: "ORDER BY name ASC, id ASC",
     supportsActiveOnly: true,
@@ -142,6 +147,12 @@ export const isLookupResource = (resource: string): resource is LookupResource =
 export const getLookupConfig = (resource: LookupResource): LookupResourceConfig =>
   LOOKUP_CONFIGS[resource];
 
+const selectSqlFor = (db: Database.Database, resource: LookupResource): string => {
+  const config = getLookupConfig(resource);
+  if (resource !== "accounts" || accountsSupportProviderKey(db)) return config.selectSql;
+  return config.selectSql.replace("providerKey,", "NULL AS providerKey,");
+};
+
 const buildWhere = (
   config: LookupResourceConfig,
   filters: LookupFilters,
@@ -185,7 +196,7 @@ export const listLookupRows = (
 
   const rows = db
     .prepare(
-      `${config.selectSql}${whereSql} ${config.orderBySql} LIMIT @limit OFFSET @offset`,
+      `${selectSqlFor(db, options.resource)}${whereSql} ${config.orderBySql} LIMIT @limit OFFSET @offset`,
     )
     .all({ ...params, limit: options.limit, offset: options.offset }) as Record<
     string,
@@ -207,7 +218,7 @@ export const getLookupRowById = (
   id: number,
 ): Record<string, unknown> | undefined => {
   const config = getLookupConfig(resource);
-  return db.prepare(`${config.selectSql} WHERE id = @id`).get({ id }) as
+  return db.prepare(`${selectSqlFor(db, resource)} WHERE id = @id`).get({ id }) as
     | Record<string, unknown>
     | undefined;
 };

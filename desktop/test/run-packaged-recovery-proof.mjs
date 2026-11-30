@@ -79,6 +79,15 @@ const userVersion = () => {
   }
 };
 
+const userVersionAt = (databasePath) => {
+  const database = new Database(databasePath, { readonly: true, fileMustExist: true });
+  try {
+    return Number(database.pragma("user_version", { simple: true }));
+  } finally {
+    database.close();
+  }
+};
+
 const setUserVersion = (value) => {
   const database = new Database(sqlitePath);
   try {
@@ -132,6 +141,10 @@ try {
       return false;
     }
   }, "packaged_api_not_ready");
+  const migratedFixtureVersion = userVersion();
+  if (!Number.isInteger(migratedFixtureVersion) || migratedFixtureVersion < 1) {
+    throw new Error("packaged_profile_migration_missing");
+  }
 
   const api = async (method, endpoint, payload) => {
     const response = await fetch(`http://127.0.0.1:${apiPort}${endpoint}`, {
@@ -171,6 +184,20 @@ try {
   const restoreState = await api("GET", "/prototype/settings/restore/state");
   const candidate = restoreState.body?.state?.candidates?.[0];
   if (restoreState.status !== 200 || !candidate?.candidateId) throw new Error("restore_candidate_unavailable");
+  const selectedInventory = scheduledBackup.inventoryScheduledBackups(runtimeConfigPath)
+    .find((item) => item.valid && item.manifest && item.basename === candidate.basename);
+  const selectedBackupSchemaVersion = selectedInventory?.manifest?.schemaVersion;
+  const selectedBackupUserVersion = selectedInventory ? userVersionAt(selectedInventory.databasePath) : undefined;
+  if (
+    !Number.isInteger(selectedBackupSchemaVersion) ||
+    selectedBackupSchemaVersion !== candidate.schemaVersion ||
+    !Number.isInteger(selectedBackupUserVersion) ||
+    selectedBackupUserVersion !== migratedFixtureVersion
+  ) {
+    throw new Error("restore_selected_backup_schema_version_mismatch");
+  }
+  const preRestoreVersion = userVersion();
+  if (preRestoreVersion !== 8) throw new Error("restore_precondition_not_applied");
   const prepared = await api("POST", "/prototype/settings/restore/prepare", { candidateId: candidate.candidateId });
   if (prepared.status !== 200 || !prepared.body?.session?.planId) throw new Error("restore_prepare_failed");
   const session = prepared.body.session;
@@ -189,7 +216,7 @@ try {
       return false;
     }
   }, "packaged_restore_restart_not_verified");
-  if (userVersion() !== 0) throw new Error("packaged_restore_not_applied");
+  if (userVersion() !== selectedBackupUserVersion) throw new Error("packaged_restore_not_applied");
 
   const accepted = await api("POST", "/prototype/settings/restore/accept", { sessionId: session.sessionId });
   if (accepted.status !== 200 || !accepted.body?.session?.rollback?.planId) throw new Error("restore_accept_failed");
@@ -209,13 +236,14 @@ try {
       return false;
     }
   }, "packaged_rollback_restart_not_verified");
-  if (userVersion() !== 8) throw new Error("packaged_rollback_not_applied");
+  if (userVersion() !== preRestoreVersion) throw new Error("packaged_rollback_not_applied");
 
   console.log(JSON.stringify({
     naturalScheduledBackup: true,
     verifiedBackupInventory: true,
     guardedRestore: true,
     explicitRollback: true,
+    selectedBackupSchemaVersion,
   }));
 } finally {
   if (taskInstalled) {

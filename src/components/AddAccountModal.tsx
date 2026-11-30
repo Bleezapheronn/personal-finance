@@ -12,11 +12,16 @@ import {
   IonCol,
   IonIcon,
   IonText,
+  IonItem,
+  IonLabel,
+  IonSelect,
+  IonSelectOption,
 } from "@ionic/react";
 import { close, trash } from "ionicons/icons";
 import { Account } from "../db";
 import type { AccountImageChange } from "../types/accountImage";
-import { SelectableDropdown } from "./SelectableDropdown";
+import { ACCOUNT_PROVIDER_GROUPS, ACCOUNT_PROVIDERS } from "../catalog/accountProviders";
+import { accountProviderByKey } from "../catalog/accountProviders";
 
 interface AddAccountModalProps {
   isOpen: boolean;
@@ -32,6 +37,8 @@ interface AddAccountModalProps {
     change: AccountImageChange,
   ) => Promise<void>;
   imageEditingEnabled?: boolean;
+  providerSelectionEnabled?: boolean;
+  initialProviderKey?: string | null;
 }
 
 export interface AccountFormValues {
@@ -39,9 +46,8 @@ export interface AccountFormValues {
   currency: string;
   isCredit: boolean;
   creditLimit?: number;
+  providerKey?: string | null;
 }
-
-const CURRENCY_OPTIONS = ["KES", "USD", "EUR", "GBP"];
 
 export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   isOpen,
@@ -51,11 +57,14 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   onSave,
   onImageSave,
   imageEditingEnabled = true,
+  providerSelectionEnabled = false,
+  initialProviderKey,
 }) => {
   const [accountName, setAccountName] = useState("");
-  const [currency, setCurrency] = useState("KES");
+  const [currency, setCurrency] = useState("");
   const [isCredit, setIsCredit] = useState(false);
   const [creditLimit, setCreditLimit] = useState<string>("");
+  const [providerKey, setProviderKey] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [imageRemovalIntent, setImageRemovalIntent] = useState(false);
@@ -70,9 +79,10 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
       previewUrlRef.current = null;
     }
     setAccountName("");
-    setCurrency("KES");
+    setCurrency("");
     setIsCredit(false);
     setCreditLimit("");
+    setProviderKey(null);
     setImageFile(null);
     setPreviewUrl(null);
     setImageRemovalIntent(false);
@@ -87,9 +97,10 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
     }
     if (isOpen && editingAccount) {
       setAccountName(editingAccount.name);
-      setCurrency(editingAccount.currency || "KES");
+      setCurrency(editingAccount.currency || "");
       setIsCredit(editingAccount.isCredit || false);
       setCreditLimit(editingAccount.creditLimit?.toString() || "");
+      setProviderKey(editingAccount.providerKey ?? null);
       if (editingAccount.imageBlob) {
         const url = URL.createObjectURL(editingAccount.imageBlob);
         setPreviewUrl(url);
@@ -104,8 +115,13 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
       setSavedAccountId(null);
     } else if (isOpen) {
       resetForm();
+      const provider = accountProviderByKey(initialProviderKey);
+      if (provider) {
+        setProviderKey(provider.key);
+        setAccountName(provider.name);
+      }
     }
-  }, [isOpen, editingAccount, resetForm]);
+  }, [isOpen, editingAccount, initialProviderKey, resetForm]);
 
   useEffect(() => () => {
     if (previewUrlRef.current) {
@@ -175,10 +191,11 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         const result = await onSave(
           {
             name: accountName.trim(),
-            currency: currency || "KES",
+            currency: currency.trim(),
             isCredit,
             creditLimit:
               isCredit && creditLimit ? parseFloat(creditLimit) : undefined,
+            providerKey,
           },
           editingAccount,
         );
@@ -215,6 +232,12 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
     }
   };
 
+  const selectProvider = (nextKey: string | null) => {
+    setProviderKey(nextKey);
+    const provider = ACCOUNT_PROVIDERS.find((candidate) => candidate.key === nextKey);
+    if (provider && !accountName.trim()) setAccountName(provider.name);
+  };
+
   const handleClose = () => {
     resetForm();
     onClose();
@@ -246,6 +269,37 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
         )}
 
         <IonGrid>
+          {providerSelectionEnabled && (
+            <IonRow>
+              <IonCol>
+                <IonItem lines="none">
+                  <IonSelect
+                    label="Account provider"
+                    labelPlacement="stacked"
+                    interface="alert"
+                    placeholder="Choose a provider or Custom / Other"
+                    value={providerKey ?? "custom"}
+                    disabled={accountFieldsLocked}
+                    onIonChange={(event) => selectProvider(event.detail.value === "custom" ? null : String(event.detail.value))}
+                  >
+                    {ACCOUNT_PROVIDER_GROUPS.map((group) => (
+                      <IonSelectOption key={`group-${group}`} disabled value={`group-${group}`}>
+                        {group}
+                      </IonSelectOption>
+                    ))}
+                    {ACCOUNT_PROVIDERS.map((provider) => (
+                      <IonSelectOption key={provider.key} value={provider.key}>
+                        {provider.group}: {provider.name}
+                      </IonSelectOption>
+                    ))}
+                    <IonSelectOption value="custom">Custom / Other</IonSelectOption>
+                  </IonSelect>
+                </IonItem>
+                <IonText color="medium"><p>Selecting a provider only chooses its account icon. You can still edit the account name.</p></IonText>
+                {providerKey && <img src={accountProviderByKey(providerKey)?.assetPath ?? "/provider-assets/fallback.svg"} alt="Selected provider" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 4 }} onError={(event) => { event.currentTarget.src = "/provider-assets/fallback.svg"; }} />}
+              </IonCol>
+            </IonRow>
+          )}
           {/* Account Name */}
           <IonRow>
             <IonCol>
@@ -270,23 +324,25 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
             </IonCol>
           </IonRow>
 
-          {/* Currency - UPDATED: Using SelectableDropdown */}
+          {/* Currency */}
           <IonRow>
             <IonCol>
               <div className="form-input-wrapper">
                 <label className="form-label">Currency</label>
-                <SelectableDropdown
-                  label="Currency"
-                  placeholder="Select currency"
+                <input
+                  type="text"
+                  placeholder="Enter a currency, e.g. USD"
                   value={currency}
-                  options={CURRENCY_OPTIONS.map((curr) => ({
-                    value: curr,
-                    label: curr,
-                  }))}
-                  onValueChange={(selectedCurrency) => {
-                    setCurrency(selectedCurrency);
-                  }}
+                  onChange={(event) => setCurrency(event.target.value)}
                   disabled={accountFieldsLocked}
+                  style={{
+                    padding: "12px",
+                    border: "1px solid var(--ion-color-medium)",
+                    borderRadius: "4px",
+                    backgroundColor: "var(--ion-background-color)",
+                    color: "inherit",
+                    fontSize: "0.95rem",
+                  }}
                 />
               </div>
             </IonCol>

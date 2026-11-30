@@ -4,6 +4,7 @@ import {
   type AccountAction,
   type AccountDryRunResponse,
   normalizeAccountPayload,
+  accountsSupportProviderKey,
   type NormalizedAccountInput,
 } from "./accountDryRun.js";
 
@@ -19,6 +20,7 @@ const ACCOUNT_DATA_FIELDS = new Set([
   "currency",
   "isCredit",
   "creditLimit",
+  "providerKey",
 ]);
 const RELATED_TABLES = [
   "transactions",
@@ -272,7 +274,13 @@ const createAccount = (
   const timestamp = nextTimestamp();
   const result = db
     .prepare(
-      `INSERT INTO accounts (
+      accountsSupportProviderKey(db) ? `INSERT INTO accounts (
+        name, description, currency, imageBlob, imageMimeType, isActive,
+        isCredit, creditLimit, providerKey, createdAt, updatedAt
+      ) VALUES (
+        @name, NULL, @currency, NULL, NULL, 1,
+        @isCredit, @creditLimit, @providerKey, @createdAt, @updatedAt
+      )` : `INSERT INTO accounts (
         name, description, currency, imageBlob, imageMimeType, isActive,
         isCredit, creditLimit, createdAt, updatedAt
       ) VALUES (
@@ -331,7 +339,14 @@ const updateAccount = (
   const relatedBefore = relatedTableFingerprints(db);
   const result = db
     .prepare(
-      `UPDATE accounts
+      accountsSupportProviderKey(db) ? `UPDATE accounts
+       SET name = @name,
+           currency = @currency,
+           isCredit = @isCredit,
+           creditLimit = @creditLimit,
+           providerKey = @providerKey,
+           updatedAt = @updatedAt
+       WHERE id = @id` : `UPDATE accounts
        SET name = @name,
            currency = @currency,
            isCredit = @isCredit,

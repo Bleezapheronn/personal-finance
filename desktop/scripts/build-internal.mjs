@@ -25,4 +25,13 @@ run([path.join(repositoryRoot, "desktop", "scripts", "stage-runtime.mjs")]);
 const builderCli = path.join(repositoryRoot, "node_modules", "electron-builder", "out", "cli", "cli.js");
 if (!existsSync(builderCli)) throw new Error("electron_builder_cli_missing");
 run([builderCli, "install-app-deps"]);
-run([builderCli, "--win", "--x64", "--publish", "never"]);
+run([
+  builderCli,
+  "--win",
+  "--x64",
+  "--publish",
+  "never",
+  "--config.appId=com.bleezapheronn.personalfinance.internal-proof",
+  "--config.nsis.createStartMenuShortcut=false",
+  "--config.nsis.createDesktopShortcut=false",
+]);

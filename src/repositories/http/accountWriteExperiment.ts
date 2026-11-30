@@ -11,6 +11,7 @@ export interface AccountWriteInput {
   currency: string;
   isCredit: boolean;
   creditLimit?: number;
+  providerKey?: string | null;
 }
 
 export interface AccountWriteResponse {
@@ -92,6 +93,7 @@ const accountPayload = (input: AccountWriteInput) => ({
   currency: input.currency,
   isCredit: input.isCredit,
   creditLimit: input.creditLimit,
+  providerKey: input.providerKey,
 });
 
 export const createAccountInDisposableSqlite = async (

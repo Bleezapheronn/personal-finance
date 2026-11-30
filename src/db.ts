@@ -116,6 +116,7 @@ export interface Account {
   name: string;
   description?: string;
   currency?: string;
+  providerKey?: string | null;
   imageBlob?: Blob | null;
   isActive: boolean;
   isCredit: boolean;
