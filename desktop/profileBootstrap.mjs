@@ -12,7 +12,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 
 export const PRODUCTION_PROFILE_APPLICATION_ID = 0x50463125;
-export const PRODUCTION_SCHEMA_VERSION = 3;
+export const PRODUCTION_SCHEMA_VERSION = 4;
 export const DEFAULT_DATABASE_FILE = "personal-finance.sqlite";
 export const DEFAULT_TOKEN_FILE = "local.token";
 
@@ -89,6 +89,7 @@ const loadMigrations = (baselinePath) => {
     { version: 1, sql: readFileSync(baselinePath, "utf8") },
     { version: 2, sql: readFileSync(path.join(migrationDirectory, "002-schema-migration-index.sql"), "utf8") },
     { version: 3, sql: readFileSync(path.join(migrationDirectory, "003-account-provider-key.sql"), "utf8") },
+    { version: 4, sql: readFileSync(path.join(migrationDirectory, "004-starting-balances.sql"), "utf8") },
   ].map((migration) => ({ ...migration, checksum: sha256(migration.sql) }));
 };
 

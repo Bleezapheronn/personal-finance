@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { supportsStartingBalances } from "./startingBalances.js";
 
 export interface TransactionFilters {
   accountId?: number;
@@ -45,10 +46,10 @@ export type TransactionDescriptionPrefill =
       destinationAccountId: number;
     };
 
-const TRANSACTION_SELECT_SQL = `SELECT id, categoryId, paymentChannelId, accountId,
+const transactionSelectSql = (db: Database.Database) => `SELECT id, categoryId, paymentChannelId, accountId,
   recipientId, date, amount, originalAmount, originalCurrency, exchangeRate,
   transactionReference, transactionCost, description, transferPairId, isTransfer,
-  budgetId, occurrenceDate, budgetSnapshotId
+  budgetId, occurrenceDate, budgetSnapshotId${supportsStartingBalances(db) ? ", isStartingBalance" : ""}
 FROM transactions`;
 
 const TRANSACTION_ORDER_SQL = `ORDER BY date DESC,
@@ -120,7 +121,7 @@ export const listTransactions = (
 
   const rows = db
     .prepare(
-      `${TRANSACTION_SELECT_SQL}${whereSql} ${TRANSACTION_ORDER_SQL} LIMIT @limit OFFSET @offset`,
+      `${transactionSelectSql(db)}${whereSql} ${TRANSACTION_ORDER_SQL} LIMIT @limit OFFSET @offset`,
     )
     .all({ ...params, limit: options.limit, offset: options.offset }) as Record<string, unknown>[];
 
@@ -152,7 +153,7 @@ export const getTransactionById = (
   db: Database.Database,
   id: number,
 ): Record<string, unknown> | undefined =>
-  db.prepare(`${TRANSACTION_SELECT_SQL} WHERE id = @id`).get({ id }) as
+  db.prepare(`${transactionSelectSql(db)} WHERE id = @id`).get({ id }) as
     | Record<string, unknown>
     | undefined;
 
@@ -177,7 +178,7 @@ export const getMostRecentTransactionByDescription = (
 ): Record<string, unknown> | undefined =>
   db
     .prepare(
-      `${TRANSACTION_SELECT_SQL}
+      `${transactionSelectSql(db)}
        WHERE description = @description
        ORDER BY date DESC, id DESC
        LIMIT 1`,
@@ -196,7 +197,7 @@ export const getTransactionDescriptionPrefill = (
 ): TransactionDescriptionPrefill | undefined => {
   const rows = db
     .prepare(
-      `${TRANSACTION_SELECT_SQL}
+      `${transactionSelectSql(db)}
        WHERE description IS NOT NULL AND TRIM(description) = TRIM(@description)
        ORDER BY date DESC, id DESC`,
     )
@@ -225,7 +226,7 @@ export const getTransactionDescriptionPrefill = (
     const pairId = integer(row.transferPairId);
     if (id === undefined || pairId === undefined || id === pairId) continue;
     const pairRows = db
-      .prepare(`${TRANSACTION_SELECT_SQL} WHERE transferPairId = @pairId OR id = @pairId`)
+      .prepare(`${transactionSelectSql(db)} WHERE transferPairId = @pairId OR id = @pairId`)
       .all({ pairId }) as Record<string, unknown>[];
     if (pairRows.length !== 2) continue;
     const paired = pairRows.find((candidate) => candidate.id === pairId);

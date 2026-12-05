@@ -12,6 +12,7 @@ export interface AccountWriteInput {
   isCredit: boolean;
   creditLimit?: number;
   providerKey?: string | null;
+  offerStartingBalance?: boolean;
 }
 
 export interface AccountWriteResponse {
@@ -67,12 +68,13 @@ const assertWritePassed = (
   response: AccountWriteResponse,
   action: AccountWriteResponse["action"],
 ): AccountWriteResponse => {
+  const alreadyExists = action === "create" && !response.sqliteMutated &&
+    response.rowsChanged === 0 && response.resultCodes?.includes("onboarding_account_already_exists");
   if (
     response.ok !== true ||
     response.entity !== "account" ||
     response.action !== action ||
-    response.sqliteMutated !== true ||
-    response.rowsChanged !== 1
+    (!alreadyExists && (response.sqliteMutated !== true || response.rowsChanged !== 1))
   ) {
     throw new LocalApiError(
       response.code ?? `account_${action}_write_failed`,
@@ -88,18 +90,19 @@ const assertWritePassed = (
   return response;
 };
 
-const accountPayload = (input: AccountWriteInput) => ({
+const accountPayload = (input: AccountWriteInput, creating = false) => ({
   name: input.name,
   currency: input.currency,
   isCredit: input.isCredit,
   creditLimit: input.creditLimit,
   providerKey: input.providerKey,
+  ...(creating && input.offerStartingBalance ? { offerStartingBalance: true } : {}),
 });
 
 export const createAccountInDisposableSqlite = async (
   input: AccountWriteInput,
 ): Promise<AccountWriteResponse> => {
-  const payload = accountPayload(input);
+  const payload = accountPayload(input, true);
   const dryRun = await localApiPost<AccountWriteResponse>(
     "/prototype/repositories/accounts/dry-run/create",
     payload,

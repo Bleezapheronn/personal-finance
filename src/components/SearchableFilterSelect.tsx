@@ -30,6 +30,7 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchbarRef = useRef<HTMLIonSearchbarElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const filteredOptions = options.filter((opt) =>
     opt.name.toLowerCase().includes(searchText.toLowerCase())
@@ -72,6 +73,7 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
     onIonChange(id);
     setIsOpen(false);
     setSearchText("");
+    requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
   const handleOpen = () => {
@@ -91,82 +93,33 @@ export const SearchableFilterSelect: React.FC<SearchableFilterSelectProps> = ({
   };
 
   return (
-    <div ref={containerRef} style={{ position: "relative" }} aria-disabled={disabled}>
-      {/* Closed State - Looks like a native select */}
+    <div ref={containerRef} style={{ position: "relative" }} aria-disabled={disabled}
+      onKeyDown={(event) => {
+        if (!isOpen) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setIsOpen(false);
+          setSearchText("");
+          requestAnimationFrame(() => triggerRef.current?.focus());
+        }
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}>
       {!isOpen && (
-        <div
-          onClick={handleOpen}
-          style={{
-            padding: "12px",
-            border: "1px solid var(--ion-color-medium)",
-            borderRadius: "4px",
-            backgroundColor: "var(--ion-background-color)",
-            cursor: disabled ? "not-allowed" : "pointer",
-            opacity: disabled ? 0.6 : 1,
-            minHeight: "44px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            fontSize: "0.95rem",
-            color: selectedOption ? "inherit" : "var(--ion-color-medium)",
-          }}
-        >
-          <span>{selectedOption ? selectedOption.name : placeholder}</span>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "4px",
-              opacity: 0.7,
-              position: "relative", // ADD THIS
-            }}
-          >
-            {/* NEW: Clear button - only show if value is selected */}
-            {selectedOption && (
-              <button
-                type="button"
-                onClick={handleClear}
-                disabled={disabled}
-                style={{
-                  position: "absolute", // ADD THIS - remove from flex flow
-                  left: "-20px",
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "var(--ion-color-dark)",
-                  fontSize: "1.2rem",
-                  opacity: 0.7,
-                  transition: "opacity 0.2s",
-                  width: "18px", // CHANGE: explicit width to match chevron area
-                  height: "18px", // CHANGE: explicit height to match chevron area
-                }}
-                onMouseEnter={(e) => {
-                  (e.currentTarget as HTMLButtonElement).style.opacity = "1";
-                }}
-                onMouseLeave={(e) => {
-                  (e.currentTarget as HTMLButtonElement).style.opacity = "0.7";
-                }}
-                title="Clear selection"
-              >
-                <IonIcon icon={closeCircle} />
-              </button>
-            )}
-            <div style={{ width: "24px" }}>
-              {" "}
-              {/* ADD THIS spacer to keep chevron position consistent */}
-              <IonIcon
-                icon={chevronDown}
-                style={{
-                  fontSize: "1.2rem",
-                  transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
-                  transition: "transform 0.2s",
-                }}
-              />
-            </div>
-          </div>
+        <div className="searchable-filter-trigger">
+          <button type="button" ref={triggerRef} className="searchable-filter-trigger__open"
+            disabled={disabled} aria-expanded={false} onClick={handleOpen}
+            aria-label={selectedOption ? `${placeholder}: ${selectedOption.name}` : placeholder}>
+            <span className={selectedOption ? undefined : "searchable-filter-trigger__placeholder"}>
+              {selectedOption?.name ?? placeholder}
+            </span>
+            <IonIcon icon={chevronDown} aria-hidden="true" />
+          </button>
+          {selectedOption && (
+            <button type="button" className="searchable-filter-trigger__clear" onClick={handleClear}
+              disabled={disabled} title="Clear selection" aria-label="Clear selection">
+              <IonIcon icon={closeCircle} aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
 

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useHistory, useLocation } from "react-router-dom";
+import { useIonViewDidEnter } from "@ionic/react";
 import {
   IonButton,
   IonCard,
@@ -163,6 +165,14 @@ const inputStyle: React.CSSProperties = {
 };
 
 const RuntimeSettings: React.FC = () => {
+  const history = useHistory();
+  const { search } = useLocation();
+  const setupOrigin = new URLSearchParams(search).get("getting-started");
+  useIonViewDidEnter(() => {
+    if (window.location.hash === "#automatic-backups") {
+      document.getElementById("automatic-backups")?.scrollIntoView({ block: "start" });
+    }
+  });
   const [state, setState] = useState<AutomaticBackupsState | null>(null);
   const [destinationDirectoryDraft, setDestinationDirectoryDraft] = useState("");
   const [dailyLocalTime, setDailyLocalTime] = useState("02:30");
@@ -494,7 +504,10 @@ const RuntimeSettings: React.FC = () => {
       </IonHeader>
       <IonContent className="ion-padding">
         <IonCard>
-          <IonCardHeader>Automatic Backups</IonCardHeader>
+          <IonCardHeader id="automatic-backups">Automatic Backups</IonCardHeader>
+          {setupOrigin !== null && <IonButton fill="outline" onClick={() => history.replace(
+            `${setupOrigin === "home" ? "/" : "/getting-started"}?step=backups`,
+          )}>Back to Getting Started</IonButton>}
           <IonCardContent>
             {!state ? (
               <IonText>

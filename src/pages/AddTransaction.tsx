@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useHistory, useLocation, useParams } from "react-router-dom";
+import { readFirstUse } from "../api/onboardingApi";
+import { FormGuide, type FormGuideStep } from "../onboarding/FormGuide";
 import {
   IonPage,
   IonHeader,
@@ -19,8 +21,11 @@ import {
   IonSegmentButton,
   IonItem,
   IonIcon,
+  useIonViewDidEnter,
   useIonViewWillEnter,
+  useIonViewWillLeave,
   IonToast,
+  IonAlert,
 } from "@ionic/react";
 import {
   db,
@@ -113,6 +118,7 @@ import { recipientNameMatchKey } from "../../server/shared/recipientName.js";
 import {
   bucketCategoryWriteErrorCode,
   createCategoryInDisposableSqlite,
+  createBucketInDisposableSqlite,
   isBucketsCategoriesWriteExperimentEnabled,
 } from "../repositories/http/bucketCategoryWriteExperiment";
 import {
@@ -135,6 +141,7 @@ import {
 
 interface AddTransactionLocationState {
   duplicatePrefill?: DuplicateTransactionPrefill;
+  fromGettingStarted?: boolean;
 }
 
 type TransferContentPayload = Omit<Transaction, "id" | "transferPairId">;
@@ -311,6 +318,13 @@ const AddTransaction: React.FC = () => {
   const location = useLocation<AddTransactionLocationState>();
   const { id } = useParams<{ id?: string }>();
   const isEditMode = Boolean(id);
+  const [firstEntry, setFirstEntry] = useState(false);
+  const [tipsDismissed, setTipsDismissed] = useState(false);
+  const [budgetPrompt, setBudgetPrompt] = useState<{ id: number; income: boolean }>();
+  const guideForm = useRef<HTMLFormElement>(null);
+  useIonViewWillLeave(() => setFirstEntry(false));
+  const [bucketName, setBucketName] = useState("");
+  const [savingBucket, setSavingBucket] = useState(false);
   const duplicatePrefill = location.state?.duplicatePrefill;
   const selectedBackend = getRepositoryBackend();
   const rehearsal = useLocalSqliteRuntime();
@@ -327,6 +341,12 @@ const AddTransaction: React.FC = () => {
     (rehearsalSelected && rehearsal.ready);
   const transactionsHttpBackendSelected =
     isHttpSelectedReadRepositoryBackend(selectedBackend);
+  useIonViewDidEnter(() => {
+    setFirstEntry(false);
+    if (!isEditMode && transactionsHttpBackendSelected) {
+      void readFirstUse().then(({ hasActivity }) => setFirstEntry(!hasActivity)).catch(() => undefined);
+    }
+  }, [isEditMode, transactionsHttpBackendSelected]);
   const transactionsCostBudgetWriteExperimentActive =
     transactionsSqliteWriteExperimentActive &&
     (transactionsCostBudgetWriteExperimentEnabled || rehearsalSelected);
@@ -1265,7 +1285,12 @@ const AddTransaction: React.FC = () => {
         );
         setShowSuccessToast(true);
         if (!isEditMode) {
-          setTimeout(() => history.push("/transactions"), 500);
+          if (firstEntry && rehearsal.budgetSnapshotOccurrenceWritesAvailable && !refreshed.budgetSnapshotId && !refreshed.budgetId && !refreshed.occurrenceDate) {
+            setFirstEntry(false);
+            setBudgetPrompt({ id: targetId, income: refreshed.amount > 0 });
+          } else {
+            setTimeout(() => history.push("/transactions"), 500);
+          }
         }
         return;
       }
@@ -1763,6 +1788,29 @@ const AddTransaction: React.FC = () => {
         transactionCost.trim() !== "") ||
       !httpCurrentTypeEligible);
 
+  const guideSteps: FormGuideStep[] = [
+    { id: "type", title: "Enter your first transaction to get started.", message: "Choose Income for money in, Expense for money out, or Transfer for money moved between your accounts." },
+    { id: "date", title: "Date and time", message: "Type when the money moved, or use the calendar button to pick the date and time." },
+    { id: "reference", title: "Transaction reference", message: "Add the reference from a receipt or SMS if you have one. You can leave this blank." },
+    { id: "description", title: "Description", message: "Write a short note you’ll recognize later, such as a shop name or what you bought." },
+    ...(transactionType === "transfer" ? [
+      { id: "payer", title: "Payer", message: "Choose the person or service that sent the money." },
+      { id: "payee", title: "Recipient", message: "Choose the person or service that received the money." },
+    ] : [
+      { id: "person", title: transactionType === "income" ? "Payer" : "Recipient", message: "Choose who paid or received the money. Use + to add someone new." },
+    ]),
+    { id: "category", title: "Category", message: "Choose what the money was for. Use + to add a category you need." },
+    ...(transactionType === "transfer" ? [
+      { id: "from", title: "From account", message: "Choose the account the money left." },
+      { id: "to", title: "To account", message: "Choose the account that received the money." },
+    ] : [{ id: "account", title: "Account", message: "Choose the account the money came from or went into." }]),
+    { id: "amount", title: "Amount", message: "Type the amount as a positive number. The transaction type determines whether it is money in or out." },
+    ...(!transactionsHttpBackendSelected || transactionsCostBudgetWriteExperimentActive ? [
+      { id: "fee", title: "Transaction fee", message: "Enter any fee separately from the amount. Leave this blank if there was no fee." },
+    ] : []),
+    { id: "save", title: "Save your transaction", message: "Check the details, then press Add Transaction when you’re ready." },
+  ];
+
   const handleCancel = () => {
     history.push("/transactions");
   };
@@ -1797,6 +1845,7 @@ const AddTransaction: React.FC = () => {
         </IonToolbar>
       </IonHeader>
       <IonContent className="ion-padding">
+        {location.state?.fromGettingStarted && <IonButton fill="outline" routerLink="/getting-started">Back to Getting Started</IonButton>}
         {transactionsHttpBackendSelected && !rehearsal.authoritativeMode && (
           <IonText color="warning">
             <p
@@ -1836,11 +1885,50 @@ const AddTransaction: React.FC = () => {
             </p>
           </IonText>
         )}
-        <form onSubmit={handleSubmit}>
+        <FormGuide active={firstEntry && !tipsDismissed}
+          paused={showRecipientModal || showCategoryModal || showSmsImportModal || budgetPrompt !== undefined}
+          form={guideForm} steps={guideSteps} onClose={() => setTipsDismissed(true)} />
+        <IonAlert isOpen={budgetPrompt !== undefined} backdropDismiss={false}
+          header="Transaction saved"
+          message={budgetPrompt?.income
+            ? "Will this income come in again? You can create a budget to plan for it."
+            : "Will this expense come up again? You can also create a budget for a one-time expense you want to plan for."}
+          buttons={[
+            { text: "Done", role: "cancel", handler: () => history.push("/transactions") },
+            { text: "Create budget", handler: () => {
+              if (budgetPrompt) history.push(`/budget/from-transaction/${budgetPrompt.id}`, {
+                showBudgetGuide: true,
+                fromGettingStarted: location.state?.fromGettingStarted,
+              });
+            } },
+          ]}
+          onDidDismiss={() => setBudgetPrompt(undefined)} />
+        {firstEntry && inlineCategoryWritesAvailable && buckets.length === 0 && <IonItem>
+          <IonInput label="First bucket" labelPlacement="stacked" value={bucketName}
+            onIonInput={(event) => setBucketName(event.detail.value ?? "")} />
+          <IonButton slot="end" disabled={!bucketName.trim() || savingBucket} onClick={async () => {
+            setSavingBucket(true);
+            try {
+              const result = await createBucketInDisposableSqlite({
+                name: bucketName.trim(), minPercentage: 0, maxPercentage: 100, excludeFromReports: transactionType === "income",
+              });
+              if (typeof result.targetId !== "number") throw new Error("bucket_create_missing_id");
+              const bucket = await getSelectedReadRepositories(selectedBackend).buckets.getById(result.targetId);
+              if (!bucket) throw new Error("bucket_create_refresh_failed");
+              setBuckets((existing) => [...existing, normalizeSelectedBucket(bucket)]);
+              setShowCategoryModal(true);
+            } catch {
+              setErrorMsg("Could not confirm the bucket. Check Manage Buckets before retrying.");
+            } finally {
+              setSavingBucket(false);
+            }
+          }}>Add bucket and category</IonButton>
+        </IonItem>}
+        <form onSubmit={handleSubmit} ref={guideForm}>
           <IonGrid>
             <IonRow>
               <IonCol>
-                <IonItem lines="none">
+                <IonItem lines="none" className="transaction-type-toggle" data-guide-anchor="type">
                   <IonSegment
                     value={transactionType}
                     onIonChange={(e) =>
@@ -1881,7 +1969,7 @@ const AddTransaction: React.FC = () => {
             <IonRow>
               <IonCol size="4">
                 <div className="form-input-wrapper">
-                  <label className="form-label">Transaction Date/Time</label>
+                  <label className="form-label" data-guide-field="date">Transaction Date/Time</label>
                   <IonInput
                     className="form-input"
                     type="datetime-local"
@@ -1904,7 +1992,7 @@ const AddTransaction: React.FC = () => {
               {/* Transaction Reference */}
               <IonCol size="7">
                 <div className="form-input-wrapper">
-                  <label className="form-label">
+                  <label className="form-label" data-guide-field="reference">
                     Transaction Reference (optional)
                   </label>
                   <IonInput
@@ -1929,7 +2017,7 @@ const AddTransaction: React.FC = () => {
                       : ""
                   }`}
                 >
-                  <label className="form-label">Description</label>
+                  <label className="form-label" data-guide-field="description">Description</label>
                   <IonInput
                     ref={descriptionInputRef}
                     className="form-input"
@@ -2028,7 +2116,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">Payer</label>
+                      <label className="form-label" data-guide-field="payer">Payer</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select the source of the transfer"
@@ -2083,7 +2171,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">Recipient</label>
+                      <label className="form-label" data-guide-field="payee">Recipient</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select destination of the transfer"
@@ -2138,7 +2226,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">Category</label>
+                      <label className="form-label" data-guide-field="category">Category</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select category"
@@ -2198,7 +2286,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">From Account</label>
+                      <label className="form-label" data-guide-field="from">From Account</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select source account"
@@ -2242,7 +2330,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">To Account</label>
+                      <label className="form-label" data-guide-field="to">To Account</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select destination account"
@@ -2287,7 +2375,7 @@ const AddTransaction: React.FC = () => {
                 {/* Recipient */}
                 <IonRow>
                   <IonCol size="11">
-                    <label className="form-label">
+                    <label className="form-label" data-guide-field="person">
                       {transactionType === "expense" ? "Recipient" : "Payer"}
                     </label>
                     <SearchableFilterSelect
@@ -2355,7 +2443,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">Category</label>
+                      <label className="form-label" data-guide-field="category">Category</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select category"
@@ -2415,7 +2503,7 @@ const AddTransaction: React.FC = () => {
                 <IonRow>
                   <IonCol size="11">
                     <div className="form-input-wrapper">
-                      <label className="form-label">Account</label>
+                      <label className="form-label" data-guide-field="account">Account</label>
                       <SearchableFilterSelect
                         label=""
                         placeholder="Select account"
@@ -2460,7 +2548,7 @@ const AddTransaction: React.FC = () => {
             <IonRow>
               <IonCol size="8">
                 <div className="form-input-wrapper">
-                  <label className="form-label">Amount</label>
+                  <label className="form-label" data-guide-field="amount">Amount</label>
                   <IonInput
                     className="form-input"
                     placeholder="e.g. 1,000"
@@ -2499,7 +2587,7 @@ const AddTransaction: React.FC = () => {
                 transactionsCostBudgetWriteExperimentActive) && (
                 <IonCol size="3">
                   <div className="form-input-wrapper">
-                    <label className="form-label">
+                    <label className="form-label" data-guide-field="fee">
                       Transaction Cost (optional)
                     </label>
                     <IonInput
@@ -2624,13 +2712,13 @@ const AddTransaction: React.FC = () => {
                   <IonButton type="button" fill="outline" onClick={handleCancel}>
                     Cancel
                   </IonButton>
-                  <IonButton
+                  <span data-guide-anchor="save"><IonButton
                     type="submit"
                     color="primary"
                     disabled={transactionSubmitDisabled}
                   >
                     {isEditMode ? "Update Transaction" : "Add Transaction"}
-                  </IonButton>
+                  </IonButton></span>
                 </div>
               </IonCol>
             </IonRow>

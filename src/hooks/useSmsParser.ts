@@ -60,39 +60,23 @@ export const useSmsParser = (
 
   const parseSms = async (sms: string): Promise<ParsedSmsData | null> => {
     try {
-      let bestResult: (ParsedSmsData & { score: number }) | null = null;
-
-      if (accountId) {
-        const accountTemplate = smsTemplates.find(
-          (template) => template.accountId === accountId,
-        );
-        if (accountTemplate) {
-          const result = await tryParseWithTemplate(sms, accountTemplate);
-          if (result?.amount) {
-            return { ...result, templateId: accountTemplate.id };
-          }
+      const findBest = async (templates: SmsImportTemplate[]) => {
+        let best: (ParsedSmsData & { score: number }) | null = null;
+        for (const template of templates) {
+          const result = await tryParseWithTemplate(sms, template);
+          if (!result?.amount) continue;
+          const score = [
+            result.isIncome !== undefined, result.amount, result.reference, result.cost,
+            result.recipientName, result.recipientPhone, result.date, result.time,
+          ].filter(Boolean).length;
+          if (best === null || score > best.score) best = { ...result, templateId: template.id, score };
         }
-      }
+        return best;
+      };
 
-      for (const template of smsTemplates) {
-        const result = await tryParseWithTemplate(sms, template);
-        if (!result?.amount) continue;
-
-        let score = 0;
-        if (result.isIncome !== undefined) score += 1;
-        if (result.reference) score += 1;
-        if (result.amount) score += 1;
-        if (result.cost) score += 1;
-        if (result.recipientName) score += 1;
-        if (result.recipientPhone) score += 1;
-        if (result.date) score += 1;
-        if (result.time) score += 1;
-
-        if (bestResult === null || score > bestResult.score) {
-          bestResult = { ...result, templateId: template.id, score };
-        }
-      }
-
+      const preferred = accountId === undefined ? [] : smsTemplates.filter((template) => template.accountId === accountId);
+      const bestResult = (await findBest(preferred)) ??
+        (await findBest(smsTemplates.filter((template) => !preferred.includes(template))));
       if (!bestResult) return null;
       const { score: _score, ...resultWithoutScore } = bestResult;
       void _score;

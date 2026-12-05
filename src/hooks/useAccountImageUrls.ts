@@ -25,7 +25,7 @@ const safeImageErrorCode = (error: unknown): string => {
 };
 
 export const useAccountImageUrls = (
-  accounts: Array<Pick<Account, "id">>,
+  accounts: Array<Pick<Account, "id"> & Partial<Pick<Account, "updatedAt">>>,
 ): AccountImageUrlResult => {
   const accountIds = useMemo(
     () =>
@@ -34,7 +34,7 @@ export const useAccountImageUrls = (
         .filter((id): id is number => typeof id === "number"),
     [accounts],
   );
-  const accountIdsKey = accountIds.join(",");
+  const accountImageKey = accounts.map(({ id, updatedAt }) => `${id}:${updatedAt?.valueOf() ?? ""}`).join(",");
   const [state, setState] = useState<AccountImageUrlState>({
     imageUrls: new Map(),
     errorCodes: new Map(),
@@ -95,7 +95,7 @@ export const useAccountImageUrls = (
         activeObjectUrlsRef.current.delete(url);
       });
     };
-  }, [accountIdsKey, refreshVersion, revokeActiveObjectUrls]);
+  }, [accountImageKey, refreshVersion, revokeActiveObjectUrls]);
 
   useEffect(() => () => revokeActiveObjectUrls(), [revokeActiveObjectUrls]);
 

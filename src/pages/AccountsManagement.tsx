@@ -77,7 +77,7 @@ import {
   writeAccountDelete,
 } from "../repositories/http/accountDeleteMergeWriteExperiment";
 import { useAccountImageUrls } from "../hooks/useAccountImageUrls";
-import { accountProviderByKey } from "../catalog/accountProviders";
+import { ProviderMark } from "../components/ProviderMark";
 import { writeLookupActiveState } from "../repositories/http/lookupActiveStateWrite";
 
 import type { Account } from "../db";
@@ -382,27 +382,9 @@ const AccountsManagement: React.FC = () => {
                       <IonGrid className="ion-no-padding">
                         <IonRow>
                           <IonCol size="auto">
-                            {(
-                              <img
-                                src={
-                                  (account.id ? accountImageUrls.get(account.id) : undefined) ??
-                                  accountProviderByKey(account.providerKey)?.assetPath ??
-                                  "/provider-assets/fallback.svg"
-                                }
-                                alt={account.name}
-                                onError={(event) => {
-                                  event.currentTarget.src = "/provider-assets/fallback.svg";
-                                }}
-                                style={{
-                                  width: 40,
-                                  height: 40,
-                                  objectFit: "cover",
-                                  borderRadius: 4,
-                                  marginRight: 8,
-                                  opacity: isInactive ? 0.5 : 1,
-                                }}
-                              />
-                            )}
+                            <div style={{ marginRight: 8, opacity: isInactive ? 0.5 : 1 }}>
+                              <ProviderMark providerKey={account.providerKey} imageUrl={account.id ? accountImageUrls.get(account.id) : undefined} />
+                            </div>
                           </IonCol>
                           <IonCol>
                             <strong style={{ opacity: isInactive ? 0.6 : 1 }}>

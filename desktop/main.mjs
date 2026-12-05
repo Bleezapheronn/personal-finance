@@ -164,6 +164,9 @@ const mimeType = (file) => {
   if (file.endsWith(".html")) return "text/html";
   if (file.endsWith(".svg")) return "image/svg+xml";
   if (file.endsWith(".png")) return "image/png";
+  if (file.endsWith(".jpg")) return "image/jpeg";
+  if (file.endsWith(".ico")) return "image/x-icon";
+  if (file.endsWith(".webp")) return "image/webp";
   return "application/octet-stream";
 };
 

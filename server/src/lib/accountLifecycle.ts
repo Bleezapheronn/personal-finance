@@ -358,6 +358,9 @@ const buildPlan = (db: Database.Database, input: NormalizedInput): AccountLifecy
   if (!source) errors.add(input.action === "delete" ? "account_not_found" : "source_account_not_found");
   if (input.action === "merge" && !target) errors.add("target_account_not_found");
   if (!distinctAccounts) errors.add("source_target_account_same");
+  if (input.action === "merge" && sourceReferences.transactions.some((row) => row.isStartingBalance === 1)) {
+    errors.add("source_account_has_starting_balance");
+  }
   const sourceCurrency = validCurrency(source);
   const targetCurrency = validCurrency(target);
   const sourceCredit = creditClassification(source);

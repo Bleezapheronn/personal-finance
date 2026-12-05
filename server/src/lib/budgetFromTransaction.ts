@@ -199,6 +199,7 @@ const buildPlan = (
     .get(payload.transactionId) as Row | undefined;
   if (!transaction) validationErrors.push("transaction_not_found");
   if (transaction) {
+    if (transaction.isStartingBalance === 1) validationErrors.push("starting_balance_not_supported");
     if (Number(transaction.isTransfer ?? 0) === 1) {
       validationErrors.push("transfer_transaction_not_supported");
     }

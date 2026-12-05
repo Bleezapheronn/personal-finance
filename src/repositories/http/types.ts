@@ -25,6 +25,7 @@ export interface ApiCountResponse {
 }
 
 export interface TransactionDto {
+  isStartingBalance?: number | boolean;
   id: number;
   categoryId: number;
   paymentChannelId?: number | null;

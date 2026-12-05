@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { supportsStartingBalances } from "./lib/startingBalances.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -252,7 +253,7 @@ const readSqliteData = (db: Database.Database): ReportData => {
   assertRequiredTablesExist(db);
 
   const transactions = db
-    .prepare("SELECT date, amount, transactionCost, categoryId FROM transactions")
+    .prepare(`SELECT date, amount, transactionCost, categoryId FROM transactions${supportsStartingBalances(db) ? " WHERE isStartingBalance = 0" : ""}`)
     .all()
     .map((row) => {
       const record = row as BackupRecord;

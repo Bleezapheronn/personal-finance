@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { PROVIDER_SMS_TEMPLATES } from "./providerSmsTemplates.js";
+import { SMS_TEMPLATE_WRITE_CONFIRMATIONS, smsTemplateRealWrite } from "./smsTemplateWrite.js";
 import {
   accountDryRun,
   type AccountAction,
@@ -21,6 +23,7 @@ const ACCOUNT_DATA_FIELDS = new Set([
   "isCredit",
   "creditLimit",
   "providerKey",
+  "offerStartingBalance",
 ]);
 const RELATED_TABLES = [
   "transactions",
@@ -163,7 +166,7 @@ const response = (input: {
   return {
     ok:
       validationErrors.length === 0 &&
-      input.resultCodes.includes("sqlite_mutated"),
+      (input.resultCodes.includes("sqlite_mutated") || input.resultCodes.includes("onboarding_account_already_exists")),
     mode: "prototype",
     entity: "account",
     action: input.action,
@@ -271,6 +274,14 @@ const createAccount = (
 ): AccountWriteResponse => {
   const accountsBefore = tableRows(db, "accounts");
   const relatedBefore = relatedTableFingerprints(db);
+  if (input.offerStartingBalance && input.providerKey) {
+    const existing = db.prepare("SELECT id FROM accounts WHERE providerKey = ? ORDER BY id LIMIT 1")
+      .get(input.providerKey) as { id: number } | undefined;
+    if (existing) return response({
+      action: "create", dryRun, targetId: existing.id, rowsChanged: 0, sqliteMutated: false,
+      resultCodes: ["onboarding_account_already_exists"],
+    });
+  }
   const timestamp = nextTimestamp();
   const result = db
     .prepare(
@@ -295,6 +306,9 @@ const createAccount = (
       updatedAt: timestamp,
     });
   const targetId = Number(result.lastInsertRowid);
+  if (input.offerStartingBalance) {
+    db.prepare("UPDATE accounts SET startingBalanceOffered = 1 WHERE id = ?").run(targetId);
+  }
   const accountsAfter = tableRows(db, "accounts");
 
   if (
@@ -305,6 +319,16 @@ const createAccount = (
     throw new Error("account_create_write_invariant_failed");
   }
   assertRelatedTablesUnchanged(db, relatedBefore);
+  if (input.offerStartingBalance && input.providerKey) {
+    for (const { providerKey, variantKey, ...template } of PROVIDER_SMS_TEMPLATES) {
+      if (providerKey !== input.providerKey) continue;
+      const installed = smsTemplateRealWrite(db, {
+        ...template, accountId: targetId,
+        dryRunReviewed: true, confirmation: SMS_TEMPLATE_WRITE_CONFIRMATIONS.create,
+      }, "create");
+      if (!installed.ok) throw new Error(`provider_sms_template_install_failed:${variantKey}`);
+    }
+  }
 
   return response({
     action: "create",
@@ -422,5 +446,5 @@ export const accountRealWrite = (
       ? createAccount(db, normalized, dryRun)
       : updateAccount(db, normalized, dryRun);
   });
-  return transaction();
+  return transaction.immediate();
 };

@@ -1,0 +1,59 @@
+.form-guide-target {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+@media (min-width: 920px) {
+  .transaction-type-toggle {
+    width: min(48vw, 33rem);
+  }
+}
+
+.form-guide {
+  position: fixed;
+  z-index: 850;
+  width: min(24rem, calc(100vw - 20px));
+  max-height: min(45vh, 15rem);
+  overflow: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--ion-color-primary);
+  border-radius: 8px;
+  background: var(--ion-card-background, var(--ion-background-color));
+  color: var(--ion-text-color);
+  box-shadow: 0 6px 22px rgb(0 0 0 / 35%);
+}
+
+.form-guide h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.form-guide p {
+  margin: 0.45rem 0 0.7rem;
+  line-height: 1.4;
+}
+
+.form-guide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.form-guide button {
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--ion-color-medium);
+  border-radius: 4px;
+  background: var(--ion-background-color);
+  color: var(--ion-text-color);
+}
+
+.form-guide button:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 2px;
+}
+
+.form-guide button:disabled {
+  opacity: 0.55;
+}

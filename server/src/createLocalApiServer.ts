@@ -1,6 +1,10 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import Database from "better-sqlite3";
 import {
+  readFirstUse, reviewStartingBalance, reviewStartingBalanceBatch,
+  saveStartingBalance, saveStartingBalanceBatch,
+} from "./lib/startingBalances.js";
+import {
   isKnownTableName,
   openReadOnlyDatabase,
   readKnownTableRowCounts,
@@ -299,6 +303,7 @@ const server = Fastify({
   disableRequestLogging: true,
 });
 
+
 const DEFAULT_TABLE_READ_LIMIT = 50;
 const MAX_TABLE_READ_LIMIT = 200;
 const DEFAULT_LOOKUP_READ_LIMIT = 100;
@@ -543,6 +548,54 @@ const openConfiguredWritableDatabase = ():
 };
 
 options.registerAuthentication(server);
+
+server.get("/prototype/repositories/onboarding", async (_request, reply) => {
+  const opened = openConfiguredReadOnlyDatabase();
+  if (!opened.ok) return reply.code(503).send({ ok: false, code: opened.code });
+  try {
+    return readFirstUse(opened.db);
+  } finally {
+    opened.db.close();
+  }
+});
+
+for (const operation of ["review", "save"] as const) {
+  server.post<{ Body: Record<string, unknown> }>(
+    `/prototype/repositories/onboarding/starting-balance/${operation}`,
+    async (request, reply) => {
+      const body = request.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return reply.code(400).send({ ok: false, code: "starting_balance_invalid" });
+      }
+      if (operation === "save") {
+        if (!areTransactionBasicWritesEnabled()) {
+          return reply.code(403).send({ ok: false, code: "starting_balance_write_disabled" });
+        }
+        if (Array.isArray(body.entries) && body.entries.some((entry) =>
+          entry && typeof entry === "object" && Object.hasOwn(entry, "currency"),
+        ) && !areAccountWritesEnabled()) {
+          return reply.code(403).send({ ok: false, code: "account_write_disabled" });
+        }
+        if (body.confirmation !== "save starting balance" || body.dryRunReviewed !== true) {
+          return reply.code(400).send({ ok: false, code: "starting_balance_confirmation_required" });
+        }
+      }
+      const opened = operation === "save" ? openConfiguredWritableDatabase() : openConfiguredReadOnlyDatabase();
+      if (!opened.ok) return reply.code(503).send({ ok: false, code: opened.code });
+      try {
+        const isBatch = Object.hasOwn(body, "entries");
+        if (operation === "review") {
+          const result = isBatch ? reviewStartingBalanceBatch(opened.db, body) : reviewStartingBalance(opened.db, body);
+          return result.ok ? { ok: true } : reply.code(400).send(result);
+        }
+        const result = isBatch ? saveStartingBalanceBatch(opened.db, body) : saveStartingBalance(opened.db, body);
+        return result.ok ? result : reply.code(409).send(result);
+      } finally {
+        opened.db.close();
+      }
+    },
+  );
+}
 
 server.get("/health", async () => {
   return {

@@ -1,10 +1,11 @@
-import { IonAvatar, IonImg } from "@ionic/react";
+import { ProviderMark } from "./ProviderMark";
 
 type AccountTotal = {
   accountId: number;
   accountName: string;
   total: number;
   imageUrl?: string;
+  providerKey?: string | null;
 };
 
 type Props = {
@@ -40,11 +41,7 @@ export function TransactionBalanceSummary({
             style={{ opacity: selectedAccountId === account.accountId ? 1 : 0.6 }}
           >
             <span className="transaction-balance-name">
-              {account.imageUrl && (
-                <IonAvatar className="transaction-balance-avatar">
-                  <IonImg src={account.imageUrl} alt="Account" />
-                </IonAvatar>
-              )}
+              {(account.imageUrl || account.providerKey) && <ProviderMark providerKey={account.providerKey} imageUrl={account.imageUrl} />}
               <span>{account.accountName}</span>
             </span>
             <span

@@ -1,0 +1,69 @@
+.provider-mark {
+  --provider-tile-size: 2.45rem;
+  display: grid;
+  position: relative;
+  place-items: center;
+  flex: none;
+  width: var(--provider-tile-size);
+  height: var(--provider-tile-size);
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--provider-tile, transparent);
+}
+
+.provider-mark img {
+  display: block;
+  width: var(--provider-tile-size);
+  height: var(--provider-tile-size);
+  object-fit: contain;
+}
+
+.provider-mark--ncba, .provider-mark--dtb,
+.provider-mark--standard-chartered, .provider-mark--family,
+.provider-mark--airtel-money, .provider-mark--payoneer,
+.provider-mark--hfcb, .provider-mark--pesapal {
+  --provider-tile: #fff;
+}
+
+.provider-mark--absa {
+  --provider-tile: #dc0037;
+}
+
+.provider-mark--national-bank {
+  --provider-tile: #462822;
+}
+
+.provider-mark--m-shwari {
+  --provider-tile: #00ab54;
+}
+
+.provider-mark--kcb-m-pesa {
+  --provider-tile: #8ec641;
+}
+
+.provider-mark--t-kash {
+  --provider-tile: #00a7c7;
+}
+
+.provider-mark--t-kash img[src*="/pilot/"] {
+  position: absolute;
+  width: calc(var(--provider-tile-size) * 2.75);
+  height: auto;
+  max-width: none;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  clip-path: inset(17% 32.5% round 10%);
+}
+
+.provider-mark--hfcb img[src*="/pilot/"] {
+  transform: scale(1.72);
+}
+
+.provider-mark--fuliza img[src*="/pilot/"] {
+  transform: scale(1.58);
+}
+
+.provider-mark img[src^="blob:"] {
+  object-fit: cover;
+}

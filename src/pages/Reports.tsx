@@ -327,7 +327,11 @@ const Reports: React.FC = () => {
         loadPagedRows<unknown>(repositories.categories.list),
         loadPagedRows<unknown>(repositories.buckets.list),
       ]);
-      const transactions = transactionLoad.rows
+      const activityRows = transactionLoad.rows.filter((row) => {
+        const marker = (row as { isStartingBalance?: number | boolean }).isStartingBalance;
+        return marker !== 1 && marker !== true;
+      });
+      const transactions = activityRows
         .map(normalizeTransactionInput)
         .filter((row): row is ReportTransactionInput => row !== undefined);
       const categories = categoryLoad.rows
@@ -338,7 +342,7 @@ const Reports: React.FC = () => {
         .filter((row): row is ReportBucketInput => row !== undefined);
 
       if (
-        transactions.length !== transactionLoad.rows.length ||
+        transactions.length !== activityRows.length ||
         categories.length !== categoryLoad.rows.length ||
         buckets.length !== bucketLoad.rows.length
       ) {

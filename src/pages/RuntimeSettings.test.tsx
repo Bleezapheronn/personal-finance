@@ -1,8 +1,11 @@
 import React from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
+import { MemoryRouter, Route } from "react-router-dom";
 import RuntimeSettings from "./RuntimeSettings";
 import { readRestoreControlState } from "../api/restoreControlApi";
+
+const renderSettings = () => render(<MemoryRouter><RuntimeSettings /></MemoryRouter>);
 
 vi.mock("../api/automaticBackupsApi", () => ({
   readAutomaticBackupsState: vi.fn().mockResolvedValue({
@@ -40,7 +43,7 @@ vi.mock("../api/restoreControlApi", () => ({
 
 describe("RuntimeSettings", () => {
   test("shows ordinary automatic backup settings without authority status", async () => {
-    render(<RuntimeSettings />);
+    renderSettings();
     await waitFor(() => expect(screen.getByText("Automatic Backups")).toBeInTheDocument());
     expect(screen.getByText("Restore from Backup")).toBeInTheDocument();
     expect(screen.getByText("No backup is selected automatically.")).toBeInTheDocument();
@@ -76,7 +79,7 @@ describe("RuntimeSettings", () => {
         rehearsalStatus: "pass",
       },
     });
-    render(<RuntimeSettings />);
+    renderSettings();
     const continueButton = await screen.findByText("Continue to Restore Confirmation");
     expect(screen.queryByLabelText("Restore confirmation text")).not.toBeInTheDocument();
     await act(async () => {
@@ -125,7 +128,7 @@ describe("RuntimeSettings", () => {
         },
       },
     });
-    render(<RuntimeSettings />);
+    renderSettings();
     const rollbackButton = await screen.findByText("Roll Back to Previous State");
     await act(async () => {
       rollbackButton.click();
@@ -133,5 +136,15 @@ describe("RuntimeSettings", () => {
     expect(await screen.findByLabelText("Restore confirmation text")).toBeInTheDocument();
     expect(screen.getByText("ROLL BACK personal-finance-pre-restore.sqlite"))
       .toBeInTheDocument();
+  });
+  test("returns to the wizard after coming from the automatic backup step", async () => {
+    render(
+      <MemoryRouter initialEntries={["/settings?getting-started=wizard#automatic-backups"]}>
+        <Route path="/settings"><RuntimeSettings /></Route>
+        <Route path="/getting-started"><p>Saved setup progress</p></Route>
+      </MemoryRouter>,
+    );
+    await act(async () => screen.getByText("Back to Getting Started").click());
+    expect(screen.getByText("Saved setup progress")).toBeInTheDocument();
   });
 });

@@ -1,0 +1,43 @@
+.starting-balances {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.starting-balances__date,
+.starting-balances__amount {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(8rem, 10rem);
+  align-items: center;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+}
+
+.starting-balances__date {
+  padding-bottom: 0.5rem;
+}
+
+.starting-balances__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4.4rem, 5.5rem) minmax(5rem, 10rem);
+  align-items: center;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+}
+
+.starting-balances input,
+.starting-balances select {
+  min-width: 0;
+  min-height: 2.6rem;
+  padding: 0.45rem;
+  border: 1px solid var(--ion-color-medium);
+  border-radius: 4px;
+  color: var(--ion-text-color);
+  background: var(--ion-background-color);
+  font: inherit;
+}
+
+.starting-balances [role="alert"] {
+  color: var(--ion-color-danger);
+}

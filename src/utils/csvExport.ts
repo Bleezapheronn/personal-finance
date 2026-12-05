@@ -88,7 +88,7 @@ export const exportTransactionsToCSV = async (): Promise<string> => {
       const time = dateObj.toTimeString().split(" ")[0]; // HH:MM:SS
 
       // Determine transaction type based on amount
-      const type = txn.amount > 0 ? "Income" : "Expense";
+      const type = txn.isStartingBalance ? "Starting Balance" : txn.amount > 0 ? "Income" : "Expense";
 
       // CHANGED: Added budgetId and occurrenceDate
       const occurrenceDateStr = txn.occurrenceDate

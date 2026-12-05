@@ -11,6 +11,7 @@ const ACCOUNT_CREATE_FIELDS = new Set([
   "providerKey",
 ]);
 const ACCOUNT_UPDATE_FIELDS = new Set([...ACCOUNT_CREATE_FIELDS, "id"]);
+ACCOUNT_CREATE_FIELDS.add("offerStartingBalance");
 const FORBIDDEN_FIELDS = new Set([
   "delete",
   "deleteId",
@@ -31,6 +32,7 @@ export interface NormalizedAccountInput {
   isCredit: boolean;
   creditLimit: number | null;
   providerKey: string | null;
+  offerStartingBalance: boolean;
 }
 
 export interface AccountDryRunResponse {
@@ -197,6 +199,7 @@ export const normalizeAccountPayload = (
     isCredit,
     creditLimit: normalizeCreditLimit(input.creditLimit, isCredit),
     providerKey: normalizeProviderKey(input.providerKey),
+    offerStartingBalance: normalizeBoolean(input.offerStartingBalance, "offerStartingBalance", false),
   };
 };
 
@@ -331,6 +334,11 @@ export const accountDryRun = (
     // An established profile is never altered by an ordinary account edit. The
     // packaged profile migration supplies this column before catalog selection.
     validationErrors.push("providerKey_schema_unavailable");
+  }
+
+  if (normalized.offerStartingBalance &&
+    !(db.pragma("table_info(accounts)") as Array<{ name: string }>).some(({ name }) => name === "startingBalanceOffered")) {
+    validationErrors.push("starting_balance_schema_unavailable");
   }
 
   const duplicateNameCandidates = countDuplicateNames(

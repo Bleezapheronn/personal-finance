@@ -766,6 +766,7 @@ export const transactionBasicDryRun = (
   if (action === "update" && !target) {
     validationErrors.push("transaction_not_found");
   }
+  if (target?.isStartingBalance === 1) unsupportedReasons.push("starting_balance_requires_its_own_editor");
   if (target) {
     unsupportedReasons.push(
       ...targetEligibilityReasons(db, target, raw, capabilities),

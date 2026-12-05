@@ -102,4 +102,17 @@ describe("useAccountImageUrls", () => {
 
     act(() => unmount());
   });
+
+  test("reads the updated image when a cached account returns with a new revision", async () => {
+    getImage.mockResolvedValueOnce(undefined).mockResolvedValueOnce(new Blob(["image"], { type: "image/png" }));
+    createObjectUrl.mockReturnValueOnce("blob:new-account-image");
+    const { result, rerender } = renderHook(
+      ({ updatedAt }) => useAccountImageUrls([{ id: 1, updatedAt }]),
+      { initialProps: { updatedAt: new Date(0) } },
+    );
+    await waitFor(() => expect(getImage).toHaveBeenCalledTimes(1));
+    rerender({ updatedAt: new Date(1) });
+    await waitFor(() => expect(result.current.imageUrls.get(1)).toBe("blob:new-account-image"));
+    expect(getImage).toHaveBeenCalledTimes(2);
+  });
 });

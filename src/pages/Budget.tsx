@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { useHistory } from "react-router-dom";
+import { useHistory, useLocation } from "react-router-dom";
 import {
   IonPage,
   IonHeader,
@@ -677,6 +677,7 @@ const getNextOccurrence = (currentDate: Date, budget: Budget): Date => {
 
 const BudgetPage: React.FC = () => {
   const history = useHistory();
+  const location = useLocation<{ fromGettingStarted?: boolean }>();
   const budgetReadExperimentEnabled = isBudgetReadExperimentEnabled();
   const repositoryBackend = getRepositoryBackend();
   const rehearsal = useLocalSqliteRuntime();
@@ -951,7 +952,9 @@ const BudgetPage: React.FC = () => {
         setBudgetSnapshots(normalizedSnapshots);
         setTransactions(
           normalizeRows(
-            transactionLoad.rows,
+            transactionLoad.rows.filter((row) =>
+              booleanValue((row as Record<string, unknown>).isStartingBalance) !== true,
+            ),
             normalizeTransactionRow,
             "budget_read_experiment_transaction_normalization_failed",
           ),
@@ -2558,6 +2561,7 @@ const BudgetPage: React.FC = () => {
       </IonHeader>
 
       <IonContent className="ion-padding">
+        {location.state?.fromGettingStarted && <IonButton fill="outline" routerLink="/getting-started">Back to Getting Started</IonButton>}
         {/* Delete Confirmation - Multi-Option */}
         <IonAlert
           isOpen={showDeleteConfirm}

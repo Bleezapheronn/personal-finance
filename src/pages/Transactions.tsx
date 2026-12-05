@@ -17,8 +17,6 @@ import {
   IonGrid,
   IonRow,
   IonCol,
-  IonAvatar,
-  IonImg,
   IonChip,
   IonLabel,
   IonCard,
@@ -34,6 +32,8 @@ import {
 } from "@ionic/react";
 
 import { useHistory } from "react-router-dom";
+import { backupReminderDue, deferBackupReminder, readFirstUse } from "../api/onboardingApi";
+import { readAutomaticBackupsState } from "../api/automaticBackupsApi";
 import {
   createOutline,
   copyOutline,
@@ -117,6 +117,7 @@ import {
   buildTransactionFilterIndex,
 } from "../utils/transactionDerivedData";
 import { TransactionBalanceSummary } from "../components/TransactionBalanceSummary";
+import { ProviderMark } from "../components/ProviderMark";
 import "./Transactions.css";
 
 const TRANSACTION_BATCH_DAYS = 30;
@@ -213,6 +214,7 @@ const selectedReadRowToTransaction = (row: { id?: unknown }): Transaction => {
 
   return {
     id: optionalNumber(source.id),
+    isStartingBalance: optionalBoolean(source.isStartingBalance),
     categoryId: numberValue(source.categoryId) ?? 0,
     paymentChannelId: optionalNumber(source.paymentChannelId),
     accountId: optionalNumber(source.accountId),
@@ -244,6 +246,7 @@ const selectedReadRowToAccount = (row: { id?: unknown }): Account => {
     name: optionalString(source.name) ?? "",
     description: optionalString(source.description),
     currency: optionalString(source.currency),
+    providerKey: optionalString(source.providerKey),
     isActive: optionalBoolean(source.isActive) ?? true,
     isCredit: optionalBoolean(source.isCredit) ?? false,
     creditLimit: optionalNumber(source.creditLimit),
@@ -477,6 +480,8 @@ const Transactions: React.FC = () => {
   const descriptionInputRef = React.useRef<HTMLIonInputElement>(null);
 
   const history = useHistory();
+  const [firstUse, setFirstUse] = useState<Awaited<ReturnType<typeof readFirstUse>>>();
+  const [showBackupReminder, setShowBackupReminder] = useState(false);
   const showSelectedReadPreview = isSelectedReadPreviewsEnabled();
   const selectedBackend = getRepositoryBackend();
   const rehearsal = useLocalSqliteRuntime();
@@ -674,6 +679,14 @@ const Transactions: React.FC = () => {
   // This hook runs every time the page is about to enter and become active
   useIonViewWillEnter(() => {
     fetchTransactions();
+    if (!transactionsHttpSelectedReadActive) return;
+    void readFirstUse().then(setFirstUse).catch(() => setFirstUse(undefined));
+    setShowBackupReminder(false);
+    if (backupReminderDue()) {
+      void readAutomaticBackupsState().then(({ configuration }) => {
+        setShowBackupReminder(!configuration.enabled);
+      }).catch(() => undefined);
+    }
   });
 
   const isTransferWriteEligible = (transaction: Transaction): boolean => {
@@ -1016,16 +1029,6 @@ const Transactions: React.FC = () => {
   const getRecipientName = (recipientId: number) => {
     const rec = recipients.find((r) => r.id === recipientId);
     return rec?.name || "—";
-  };
-
-  // CHANGED: Get account image and name directly from accountId
-  const getAccountImage = (
-    accountId: number | undefined,
-  ): string | undefined => {
-    if (!accountId || !accountImages.has(accountId)) {
-      return undefined;
-    }
-    return accountImages.get(accountId);
   };
 
   const getAccountName = (accountId: number | undefined): string => {
@@ -1498,6 +1501,7 @@ const Transactions: React.FC = () => {
           accountName: account?.name || "Unknown",
           total,
           imageUrl: accountImages.get(accountId),
+          providerKey: account?.providerKey,
         };
       })
       .filter((account) => {
@@ -1630,6 +1634,17 @@ const Transactions: React.FC = () => {
         </IonToolbar>
       </IonHeader>
       <IonContent className="ion-padding">
+        {firstUse && !firstUse.hasActivity && <IonButton routerLink={accounts.length ? "/add" : "/getting-started"}>Add your first transaction</IonButton>}
+        {firstUse && !firstUse.hasStartingBalance && firstUse.accounts.some(({ transactionId }) => transactionId === null) &&
+          <IonButton fill="outline" routerLink="/getting-started?balances">Finish starting balances</IonButton>}
+        {showBackupReminder && <div>
+          <p>Save a spare copy so you can get your records back if you lose them.</p>
+          <IonButton routerLink="/settings#automatic-backups">Set up automatic backups</IonButton>
+          <IonButton fill="clear" onClick={() => {
+            deferBackupReminder();
+            setShowBackupReminder(false);
+          }}>Remind me next week</IonButton>
+        </div>}
         {/* Delete Confirmation Alert */}
         <IonAlert
           isOpen={showDeleteConfirm}
@@ -2328,35 +2343,10 @@ const Transactions: React.FC = () => {
                             </IonRow>
                             <IonRow>
                               <IonCol size="1.5">
-                                <IonAvatar
-                                  style={{
-                                    width: "40px",
-                                    height: "40px",
-                                    cursor: "pointer",
-                                  }}
-                                  title={getAccountName(txn.accountId)}
-                                >
-                                  {getAccountImage(txn.accountId) ? (
-                                    <IonImg
-                                      src={getAccountImage(txn.accountId)}
-                                      alt={getAccountName(txn.accountId)}
-                                    />
-                                  ) : (
-                                    <div
-                                      style={{
-                                        width: "100%",
-                                        height: "100%",
-                                        backgroundColor: "#ccc",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        fontSize: "0.8rem",
-                                      }}
-                                    >
-                                      {getAccountName(txn.accountId).charAt(0)}
-                                    </div>
-                                  )}
-                                </IonAvatar>
+                                <ProviderMark
+                                  providerKey={accounts.find((account) => account.id === txn.accountId)?.providerKey}
+                                  imageUrl={txn.accountId ? accountImages.get(txn.accountId) : undefined}
+                                />
                               </IonCol>
                               <IonCol>
                                 <div
@@ -2384,9 +2374,9 @@ const Transactions: React.FC = () => {
                                       fontSize: "1.2rem",
                                     }}
                                   />
-                                  {getRecipientName(txn.recipientId)}
+                                  {txn.isStartingBalance ? getAccountName(txn.accountId) : getRecipientName(txn.recipientId)}
                                 </div>
-                                <div>
+                                {!txn.isStartingBalance && <div>
                                   {getBucketName(txn.categoryId) && (
                                     <IonChip
                                       color="secondary"
@@ -2411,7 +2401,7 @@ const Transactions: React.FC = () => {
                                       {getCategoryName(txn.categoryId)}
                                     </IonLabel>
                                   </IonChip>
-                                </div>
+                                </div>}
                               </IonCol>
                             </IonRow>
                           </IonCol>
@@ -2445,6 +2435,10 @@ const Transactions: React.FC = () => {
                                   !transactionsHttpSelectedReadActive ||
                                   transactionsDeleteWriteActive,
                               }).map((action) => {
+                                if (txn.isStartingBalance && action === "duplicate") return null;
+                                if (txn.isStartingBalance && action === "edit") {
+                                  return <IonButton key={action} fill="clear" size="small" routerLink={`/getting-started?balances=${txn.accountId}`} aria-label="Edit starting balance"><IonIcon icon={createOutline} /></IonButton>;
+                                }
                                 if (action === "duplicate") {
                                   return (
                                     <IonButton

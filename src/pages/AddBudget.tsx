@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
-import { useHistory, useParams } from "react-router-dom";
+import { useHistory, useLocation, useParams } from "react-router-dom";
+import { FormGuide, type FormGuideStep } from "../onboarding/FormGuide";
 import {
   IonPage,
   IonHeader,
@@ -20,7 +21,9 @@ import {
   IonItem,
   IonIcon,
   useIonViewWillEnter,
+  useIonViewWillLeave,
   IonToast,
+  IonAlert,
   IonToggle,
 } from "@ionic/react";
 import { db, Budget, Category, Bucket, Account, Recipient } from "../db";
@@ -139,14 +142,29 @@ const normalizeSelectedBudget = (row: unknown): Budget => {
   } as Budget;
 };
 
+const budgetGuideSteps: FormGuideStep[] = [
+  { id: "details", title: "Check the prefilled details", message: "The description, amount and other details come from the saved transaction. Review them and update what you want to budget for." },
+  { id: "first-date", title: "First occurrence", message: "Check when this budget should first apply. You can type the date or use the calendar." },
+  { id: "schedule", title: "Choose a schedule", message: "Choose Once for a one-time item or select how often you expect it to come up. Fill in any extra schedule fields that appear." },
+  { id: "budget-save", title: "Review the budget", message: "When the details and schedule are ready, press Create Budget. The next review shows what will be created and how the saved transaction will be linked." },
+];
+
 const AddBudget: React.FC = () => {
   const history = useHistory();
+  const location = useLocation<{ showBudgetGuide?: boolean; fromGettingStarted?: boolean }>();
+  const guideForm = useRef<HTMLFormElement>(null);
+  const [showBudgetGuide, setShowBudgetGuide] = useState(false);
+  const [showFirstBudgetResult, setShowFirstBudgetResult] = useState(false);
   const { id, transactionId } = useParams<{
     id?: string;
     transactionId?: string;
   }>();
   const isEditMode = Boolean(id);
   const isFromTransaction = Boolean(transactionId);
+  useIonViewWillEnter(() => {
+    setShowBudgetGuide(isFromTransaction && location.state?.showBudgetGuide === true);
+  }, [isFromTransaction, location.state?.showBudgetGuide]);
+  useIonViewWillLeave(() => setShowBudgetGuide(false));
   const repositoryBackend = getRepositoryBackend();
   const rehearsal = useLocalSqliteRuntime();
   const rehearsalSelected = isLocalSqliteBackend(repositoryBackend);
@@ -923,6 +941,11 @@ const AddBudget: React.FC = () => {
         if (!refreshedBudget || !refreshedTransaction) {
           throw new Error("budget_from_transaction_refresh_failed");
         }
+        if (location.state?.showBudgetGuide) {
+          setShowBudgetGuide(false);
+          setShowFirstBudgetResult(true);
+          return;
+        }
         setSuccessToastMessage(
           "Budget created and Transaction linked successfully.",
         );
@@ -1220,7 +1243,21 @@ const AddBudget: React.FC = () => {
       </IonHeader>
 
       <IonContent className="ion-padding">
-        <form onSubmit={handleSubmit}>
+        {location.state?.fromGettingStarted && <IonButton fill="outline" routerLink="/getting-started">Back to Getting Started</IonButton>}
+        <IonAlert
+          isOpen={showFirstBudgetResult}
+          backdropDismiss={false}
+          header="Budget created"
+          message="View your budget or return to Transactions, where you can record more purchases and deposits."
+          buttons={[
+            { text: "Return to Transactions", handler: () => history.replace("/transactions") },
+            { text: "View budget", handler: () => history.replace("/budget", { fromGettingStarted: location.state?.fromGettingStarted }) },
+          ]}
+          onDidDismiss={() => setShowFirstBudgetResult(false)}
+        />
+        <FormGuide active={showBudgetGuide} paused={showRecipientModal || showCategoryModal}
+          form={guideForm} steps={budgetGuideSteps} onClose={() => setShowBudgetGuide(false)} />
+        <form onSubmit={handleSubmit} ref={guideForm}>
           <IonGrid>
             {/* Budget Type: Income/Expense */}
             <IonRow>
@@ -1261,7 +1298,7 @@ const AddBudget: React.FC = () => {
                       : ""
                   }`}
                 >
-                  <label className="form-label">Description</label>
+                  <label className="form-label" data-guide-field="details">Description</label>
                   <IonInput
                     ref={descriptionInputRef}
                     className="form-input"
@@ -1596,7 +1633,7 @@ const AddBudget: React.FC = () => {
             <IonRow>
               <IonCol size="2">
                 <div className="form-input-wrapper">
-                  <label className="form-label">
+                  <label className="form-label" data-guide-field="first-date">
                     {isFromTransaction ? "First occurrence date" : "Due Date"}
                   </label>
                   <IonInput
@@ -1617,7 +1654,7 @@ const AddBudget: React.FC = () => {
               {/* Frequency */}
               <IonCol size="4">
                 <div className="form-input-wrapper">
-                  <label className="form-label">
+                  <label className="form-label" data-guide-field="schedule">
                     Frequency
                     {hasLinkedTransactions && (
                       <span
@@ -1834,7 +1871,7 @@ const AddBudget: React.FC = () => {
                   <IonButton type="button" fill="outline" onClick={handleCancel}>
                     Cancel
                   </IonButton>
-                  <IonButton
+                  <span data-guide-anchor="budget-save"><IonButton
                     type="submit"
                     color="primary"
                     disabled={
@@ -1848,7 +1885,7 @@ const AddBudget: React.FC = () => {
                       : isFromTransaction
                         ? "Create Budget"
                         : "Add Budget"}
-                  </IonButton>
+                  </IonButton></span>
                 </div>
               </IonCol>
             </IonRow>

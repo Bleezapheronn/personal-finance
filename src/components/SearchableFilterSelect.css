@@ -2,3 +2,51 @@
 .searchable-filter-searchbar {
   --background: transparent;
 }
+.searchable-filter-trigger {
+  position: relative;
+}
+
+.searchable-filter-trigger__open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px;
+  border: 1px solid var(--ion-color-medium);
+  border-radius: 4px;
+  color: inherit;
+  background: var(--ion-background-color);
+  font-size: 0.95rem;
+  text-align: left;
+}
+
+.searchable-filter-trigger__open:has(+ .searchable-filter-trigger__clear) span {
+  padding-inline-end: 1.4rem;
+}
+
+.searchable-filter-trigger__open ion-icon {
+  flex: none;
+  font-size: 1.2rem;
+  opacity: 0.7;
+}
+
+.searchable-filter-trigger__placeholder {
+  color: var(--ion-color-medium);
+}
+
+.searchable-filter-trigger__open:disabled {
+  opacity: 0.6;
+}
+
+.searchable-filter-trigger__clear {
+  position: absolute;
+  inset-inline-end: 2rem;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0.25rem;
+  color: var(--ion-color-dark);
+  background: transparent;
+  font-size: 1rem;
+}

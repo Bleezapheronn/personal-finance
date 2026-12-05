@@ -54,6 +54,7 @@ const normalizeTransaction = (
   row: Transaction | TransactionDto,
 ): Transaction => ({
   ...row,
+  isStartingBalance: row.isStartingBalance == null ? undefined : asBoolean(row.isStartingBalance),
   accountId: row.accountId ?? undefined,
   paymentChannelId: row.paymentChannelId ?? undefined,
   originalAmount: row.originalAmount ?? undefined,
@@ -171,8 +172,8 @@ const TransactionDetails: React.FC = () => {
       if (transaction) {
         // Fetch related data
         const [cat, rec, acc] = await Promise.all([
-          repositories.categories.getById(transaction.categoryId),
-          repositories.recipients.getById(transaction.recipientId),
+          transaction.isStartingBalance ? Promise.resolve(undefined) : repositories.categories.getById(transaction.categoryId),
+          transaction.isStartingBalance ? Promise.resolve(undefined) : repositories.recipients.getById(transaction.recipientId),
           transaction.accountId
             ? repositories.accounts.getById(transaction.accountId)
             : Promise.resolve(null),
@@ -197,6 +198,10 @@ const TransactionDetails: React.FC = () => {
           setLinkedSnapshot(null);
         }
 
+        if (transaction.isStartingBalance) {
+          setHistory([]);
+          return;
+        }
         // Fetch recent history for same recipient
         const selectedHistory = await repositories.transactions.list({
           recipientId: transaction.recipientId,
@@ -325,16 +330,16 @@ const TransactionDetails: React.FC = () => {
               onClick={() => navigate.push(`/budget/from-transaction/${id}`)}
               title="Create Budget from Transaction"
               disabled={
-                httpSelected &&
+                txn.isStartingBalance || (httpSelected &&
                 !(
                   authority.ready &&
                   authority.budgetSnapshotOccurrenceWritesAvailable
-                )
+                ))
               }
             >
               <IonIcon slot="icon-only" icon={calendar} />
             </IonButton>
-            <IonButton onClick={() => navigate.push(`/edit/${id}`)}>
+            <IonButton onClick={() => navigate.push(txn.isStartingBalance ? `/getting-started?balances=${txn.accountId}` : `/edit/${id}`)}>
               <IonIcon slot="icon-only" icon={createOutline} />
             </IonButton>
           </IonButtons>
@@ -362,7 +367,7 @@ const TransactionDetails: React.FC = () => {
             })}
           </IonText>
           <div style={{ fontSize: "0.9rem", color: "#888", marginTop: 5 }}>
-            {isNegative ? "Paid to" : "Received from"}
+            {txn.isStartingBalance ? "Starting Balance" : isNegative ? "Paid to" : "Received from"}
           </div>
           <div
             style={{ fontSize: "1.2rem", fontWeight: "bold", marginBottom: 3 }}

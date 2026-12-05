@@ -9,6 +9,7 @@ import {
 // Define TypeScript interfaces for each table
 
 export interface Transaction {
+  isStartingBalance?: boolean;
   id?: number;
   categoryId: number;
   paymentChannelId?: number; // UPDATED: Make optional (will be removed)
