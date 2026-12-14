@@ -72,15 +72,29 @@ const LEGACY_TABLE_COLUMNS = {
   smsImportTemplates: ["id", "name", "description", "paymentMethodId", "accountId", "referencePattern", "amountPattern", "recipientNamePattern", "recipientPhonePattern", "dateTimePattern", "costPattern", "incomePattern", "expensePattern", "isActive", "createdAt", "updatedAt"],
 };
 
+// The additive budget occurrence migration appended these columns in this order.
+const moveColumnsToEnd = (columns, appended) => [
+  ...columns.filter((column) => !appended.includes(column)),
+  ...appended,
+];
+const HISTORICAL_LEGACY_TABLE_COLUMNS = {
+  ...LEGACY_TABLE_COLUMNS,
+  budgets: moveColumnsToEnd(LEGACY_TABLE_COLUMNS.budgets, ["predecessorBudgetId", "projectionStartsOn"]),
+  budgetSnapshots: moveColumnsToEnd(LEGACY_TABLE_COLUMNS.budgetSnapshots, ["isActive", "resolvedTarget"]),
+};
+
 const isEstablishedLegacySchema = (db) => {
   if (Number(db.pragma("application_id", { simple: true })) !== 0 || Number(db.pragma("user_version", { simple: true })) !== 0) return false;
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC").all().map((row) => row.name);
   const expectedTables = Object.keys(LEGACY_TABLE_COLUMNS).sort();
   if (JSON.stringify(tables) !== JSON.stringify(expectedTables)) return false;
-  return expectedTables.every((table) => {
-    const columns = db.pragma(`table_info(${table})`).map((column) => column.name);
-    return JSON.stringify(columns) === JSON.stringify(LEGACY_TABLE_COLUMNS[table]);
-  });
+  const columnsByTable = expectedTables.map((table) => db.pragma(`table_xinfo(${table})`));
+  if (columnsByTable.some((columns) => columns.some((column) => column.hidden !== 0))) return false;
+
+  const columnNamesByTable = columnsByTable.map((columns) => JSON.stringify(columns.map((column) => column.name)));
+  return [LEGACY_TABLE_COLUMNS, HISTORICAL_LEGACY_TABLE_COLUMNS].some((layout) =>
+    expectedTables.every((table, index) => columnNamesByTable[index] === JSON.stringify(layout[table])),
+  );
 };
 
 const loadMigrations = (baselinePath) => {
